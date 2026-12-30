@@ -1,12 +1,14 @@
 import { XMLParser } from 'fast-xml-parser';
 
-const CACHE_KEY = 'taipei';
+const CACHE_KEY = 'taipei-v2'; // 資料來源改版時需更換，避免讀到舊格式快取
 const CACHE_TTL_MS = 60000; // 60 秒：視為新鮮
 const STALE_SERVE_MS = 300000; // 5 分鐘內：過期但仍可先頂著用
 
 const TAIPEI_ROAD_XML_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_roadquery.xml';
 const TAIPEI_PARK_DESC_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_alldesc.json';
-const TAIPEI_PARK_AVAIL_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_allavailable.json';
+// 同名的 JSON 版自 2026-10-19 起停止更新，必須使用 XML 版
+const TAIPEI_PARK_AVAIL_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_allavailable.xml';
+const PARK_AVAIL_MAX_AGE_MS = 30 * 60 * 1000; // 超過 30 分鐘未更新就不採用
 
 // --- 自洽式持久化快取 (Upstash Redis + 記憶體備援) ---
 interface CacheEnvelope<T> {
@@ -181,10 +183,61 @@ function parseRoadXml(xmlText: string): any[] {
   }
 }
 
-// 解析路外 JSON (靜態 + 動態合併)
-function parseParkJson(descJson: any, availJson: any): any[] {
+interface ParkAvailability {
+  updatedAt: string | null; // ISO 時間；無法判讀時為 null
+  parks: any[];
+}
+
+/** 在解析後的 XML 物件中尋找指定名稱的節點（不分大小寫、不限層級） */
+function findNode(node: any, name: string): any {
+  if (!node || typeof node !== 'object') return undefined;
+  for (const [key, value] of Object.entries(node)) {
+    if (key.toLowerCase() === name) return value;
+  }
+  for (const value of Object.values(node)) {
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      const found = findNode(value, name);
+      if (found !== undefined) return found;
+    }
+  }
+  return undefined;
+}
+
+/** 解析更新時間，來源未標示時區，一律視為臺灣時間 */
+function parseTaipeiTime(value: unknown): Date | null {
+  const m = String(value ?? '').match(/(\d{4})[-/]?(\d{1,2})[-/]?(\d{1,2})[T\s]*(\d{1,2}):?(\d{2}):?(\d{2})?/);
+  if (!m) return null;
+  const [, y, mo, d, h, mi, s] = m;
+  const date = new Date(Date.UTC(+y, +mo - 1, +d, +h - 8, +mi, +(s || 0)));
+  return isNaN(date.getTime()) ? null : date;
+}
+
+/** 解析路外停車場剩餘車位 XML；資料過舊時回傳空清單，不以舊數字充當即時空位 */
+function parseParkAvailXml(xmlText: string): ParkAvailability {
+  try {
+    const parsed = new XMLParser({ ignoreAttributes: true, trimValues: true, parseTagValue: false }).parse(xmlText);
+    const node = findNode(parsed, 'park');
+    const parks = Array.isArray(node) ? node : node ? [node] : [];
+    const updated = parseTaipeiTime(findNode(parsed, 'updatetime'));
+    if (parks.length === 0) {
+      console.warn('Taipei park availability XML has no park nodes');
+      return { updatedAt: null, parks: [] };
+    }
+    if (updated && Date.now() - updated.getTime() > PARK_AVAIL_MAX_AGE_MS) {
+      console.warn(`Taipei park availability is stale: ${updated.toISOString()}`);
+      return { updatedAt: updated.toISOString(), parks: [] };
+    }
+    return { updatedAt: updated ? updated.toISOString() : null, parks };
+  } catch (e) {
+    console.error('Failed to parse park availability XML:', e);
+    return { updatedAt: null, parks: [] };
+  }
+}
+
+// 解析路外停車場 (靜態 JSON + 動態 XML 合併)
+function mergeParks(descJson: any, avail: ParkAvailability): any[] {
   const descList = descJson?.data?.park || [];
-  const availList = availJson?.data?.park || [];
+  const availList = avail.parks;
 
   const availMap = new Map<string, any>();
   if (Array.isArray(availList)) {
@@ -242,7 +295,7 @@ function parseParkJson(descJson: any, availJson: any): any[] {
       availablebus: availItem ? (parseInt(availItem.availablebus, 10) ?? -99) : -99,
       availablehandicap: availItem ? (parseInt(availItem.availablehandicap, 10) ?? -99) : -99,
       availablepregnancy: availItem ? (parseInt(availItem.availablepregnancy, 10) ?? -99) : -99,
-      updateTime: availItem?.ChargeStationInfo?.UpdateTime || new Date().toISOString(),
+      updateTime: avail.updatedAt || '',
     });
   }
 
@@ -273,8 +326,11 @@ async function fetchFreshData(): Promise<any[]> {
     let parkData: any[] = [];
     if (parkDescRes.ok) {
       const descJson = await parkDescRes.json();
-      const availJson = parkAvailRes.ok ? await parkAvailRes.json() : null;
-      parkData = parseParkJson(descJson, availJson);
+      if (!parkAvailRes.ok) console.warn(`Taipei Park Avail XML fetch warning status: ${parkAvailRes.status}`);
+      const avail = parkAvailRes.ok
+        ? parseParkAvailXml(await parkAvailRes.text())
+        : { updatedAt: null, parks: [] };
+      parkData = mergeParks(descJson, avail);
     } else {
       console.warn(`Taipei Park Desc JSON fetch warning status: ${parkDescRes.status}`);
     }
