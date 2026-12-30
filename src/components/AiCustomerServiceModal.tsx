@@ -41,7 +41,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
     {
       id: 'welcome-1',
       role: 'assistant',
-      content: `您好！我是 **Jack的停車位小幫手 AI 客服** 🤖\n\n我可以為您解答全台與大台北、大台中地區的：\n• **特殊車位規定**（孕婦格、身障格、充電格、裝卸貨格）\n• **違規罰則與舉報管道**\n• **收費時段與超商/行動支付繳費方法**\n• **停車壓力熱力圖** 與尋找車位的實用技巧\n\n您可隨時切換上方 AI 引擎選單（支援 Gemini, Nemotron, Gemma 4, GPT-OSS 等 7 款模型）。`,
+      content: `您好！我是 **Jack的停車位小幫手 AI 客服** 🤖\n\n我可以為您解答全台與大台北、大台中地區的：\n• **特殊車位規定**（孕婦格、身障格、充電格、裝卸貨格）\n• **違規罰則與舉報管道**\n• **收費時段與超商/行動支付繳費方法**\n• **停車壓力熱力圖** 與尋找車位的實用技巧\n\n您可隨時切換上方 AI 引擎選單（支援 Google Gemini 與 NVIDIA Nemotron Ultra）。`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -112,12 +112,11 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-    } catch (err: any) {
-      console.error('Failed to get AI reply:', err);
+    } catch {
       const errorMsg: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: `⚠️ **AI 引擎回應失敗 (${currentProviderInfo.name})**\n\n${err?.message || '網路連線或系統服務繁忙，請手動切換其他 AI 引擎或稍後再試。'}`,
+        content: '目前較忙碌，請改用另一個選項',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -219,7 +218,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
                 </div>
               </div>
 
-              {/* AI 引擎切換下拉選單 (7 引擎) */}
+              {/* AI 引擎切換下拉選單 (2 引擎) */}
               <div className="flex items-center gap-2 bg-slate-800/80 px-2.5 py-1.5 rounded-xl border border-slate-700">
                 <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                 <span className="text-xs text-slate-300 font-medium shrink-0">AI 引擎:</span>

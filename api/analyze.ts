@@ -2,22 +2,55 @@ import { GoogleGenAI } from '@google/genai';
 
 const MODEL_MAP: Record<string, string> = {
   'nemotron-ultra': 'nvidia/nemotron-3-ultra-550b-a55b',
-  'nemotron-super': 'nvidia/nemotron-3-super-120b-a12b',
-  'nemotron-49b': 'nvidia/llama-3.3-nemotron-super-49b-v1.5',
-  'nemotron-nano': 'nvidia/nemotron-3-nano-30b-a3b',
-  'gemma-4': 'google/gemma-4-31b-it',
-  'gpt-oss': 'openai/gpt-oss-120b',
 };
 
 const PROVIDER_NAMES: Record<string, string> = {
-  'gemini': 'Google Gemini (gemini-3.6-flash)',
+  'gemini': 'Google Gemini (gemini-3.5-flash-lite)',
   'nemotron-ultra': 'NVIDIA Nemotron Ultra',
-  'nemotron-super': 'NVIDIA Nemotron Super',
-  'nemotron-49b': 'NVIDIA Nemotron 49B',
-  'nemotron-nano': 'NVIDIA Nemotron Nano',
-  'gemma-4': 'Google Gemma 4',
-  'gpt-oss': 'OpenAI GPT-OSS',
 };
+
+const GEMINI_PRIMARY_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACK_MODEL = 'gemini-3.6-flash';
+const GEMINI_PRIMARY_TIMEOUT_MS = 12_000;
+const GEMINI_TOTAL_TIMEOUT_MS = 35_000;
+const BUSY_ERROR_MESSAGE = '目前較忙碌，請改用另一個選項';
+
+async function callGeminiWithTimeout(
+  ai: GoogleGenAI,
+  model: string,
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>,
+  systemInstruction: string,
+  timeoutMs: number
+) {
+  const controller = new AbortController();
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      controller.abort();
+      const timeoutErr = new Error(`Gemini model ${model} timed out after ${timeoutMs}ms`);
+      timeoutErr.name = 'AbortError';
+      reject(timeoutErr);
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([
+      ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.7,
+          abortSignal: controller.signal,
+        },
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
@@ -71,9 +104,8 @@ export default async function handler(req: any, res: any) {
     if (provider === 'gemini') {
       const apiKey = process.env.GEMINI_API_KEY;
       if (!apiKey) {
-        return res.status(500).json({
-          error: `AI 引擎 (${providerName}) 連線失敗：環境變數 GEMINI_API_KEY 未設定。`,
-        });
+        console.error(`AI 引擎 (${providerName}) 連線失敗：環境變數 GEMINI_API_KEY 未設定。`);
+        return res.status(500).json({ error: BUSY_ERROR_MESSAGE });
       }
 
       const ai = new GoogleGenAI({ apiKey });
@@ -82,31 +114,69 @@ export default async function handler(req: any, res: any) {
         parts: [{ text: m.content }],
       }));
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.6-flash',
-        contents,
-        config: {
+      const startedAt = Date.now();
+      let response;
+      let usedModel = GEMINI_PRIMARY_MODEL;
+
+      try {
+        response = await callGeminiWithTimeout(
+          ai,
+          GEMINI_PRIMARY_MODEL,
+          contents,
           systemInstruction,
-          temperature: 0.7,
-        },
-      });
+          GEMINI_PRIMARY_TIMEOUT_MS
+        );
+      } catch (primaryErr: any) {
+        const elapsedMs = Date.now() - startedAt;
+        console.warn(
+          `Gemini 主模型 (${GEMINI_PRIMARY_MODEL}) 失敗或逾時 (${elapsedMs}ms)，準備改用備援模型 (${GEMINI_FALLBACK_MODEL}):`,
+          primaryErr?.message || primaryErr
+        );
+
+        const remainingMs = GEMINI_TOTAL_TIMEOUT_MS - elapsedMs;
+        if (remainingMs <= 0) {
+          console.error(`Gemini 總時間已超過 ${GEMINI_TOTAL_TIMEOUT_MS}ms，放棄呼叫備援模型。`);
+          return res.status(504).json({ error: BUSY_ERROR_MESSAGE });
+        }
+
+        usedModel = GEMINI_FALLBACK_MODEL;
+        try {
+          response = await callGeminiWithTimeout(
+            ai,
+            GEMINI_FALLBACK_MODEL,
+            contents,
+            systemInstruction,
+            remainingMs
+          );
+        } catch (fallbackErr: any) {
+          const totalElapsedMs = Date.now() - startedAt;
+          console.error(
+            `Gemini 備援模型 (${GEMINI_FALLBACK_MODEL}) 也失敗 (總耗時 ${totalElapsedMs}ms):`,
+            fallbackErr?.message || fallbackErr
+          );
+          return res.status(fallbackErr?.name === 'AbortError' ? 504 : 502).json({
+            error: BUSY_ERROR_MESSAGE,
+          });
+        }
+      }
 
       return res.status(200).json({
         reply: response.text || '抱歉，Gemini 目前無法產生回應。',
         provider: 'gemini',
+        model: usedModel,
       });
     } else {
       // NVIDIA OpenAI-Compatible Endpoint
       const apiKey = process.env.NVIDIA_API_KEY;
       if (!apiKey) {
-        return res.status(500).json({
-          error: `AI 引擎 (${providerName}) 連線失敗：環境變數 NVIDIA_API_KEY 未設定。`,
-        });
+        console.error(`AI 引擎 (${providerName}) 連線失敗：環境變數 NVIDIA_API_KEY 未設定。`);
+        return res.status(500).json({ error: BUSY_ERROR_MESSAGE });
       }
 
       const model = MODEL_MAP[provider];
       if (!model) {
-        return res.status(400).json({ error: `不支援的 AI provider: ${provider}` });
+        console.error(`不支援的 AI provider: ${provider}`);
+        return res.status(400).json({ error: BUSY_ERROR_MESSAGE });
       }
 
       const controller = new AbortController();
@@ -141,10 +211,7 @@ export default async function handler(req: any, res: any) {
         if (!response.ok) {
           const errText = await response.text();
           console.error(`NVIDIA API Error (${provider}):`, response.status, errText);
-          return res.status(502).json({
-            error: `AI 引擎 (${providerName}) 回應異常 (HTTP ${response.status})。`,
-            details: errText,
-          });
+          return res.status(502).json({ error: BUSY_ERROR_MESSAGE });
         }
 
         const data = await response.json();
@@ -157,17 +224,14 @@ export default async function handler(req: any, res: any) {
       } catch (err: any) {
         clearTimeout(timeoutId);
         if (err.name === 'AbortError') {
-          return res.status(504).json({
-            error: `AI 引擎 (${providerName}) 呼叫逾時 (超過 30 秒)，請重試或切換其他引擎。`,
-          });
+          console.error(`AI 引擎 (${providerName}) 呼叫逾時 (超過 30 秒)。`);
+          return res.status(504).json({ error: BUSY_ERROR_MESSAGE });
         }
         throw err;
       }
     }
   } catch (error: any) {
     console.error('API Analyze Error:', error);
-    return res.status(500).json({
-      error: `AI 客服系統處理發生錯誤：${error?.message || '未知錯誤'}`,
-    });
+    return res.status(500).json({ error: BUSY_ERROR_MESSAGE });
   }
 }

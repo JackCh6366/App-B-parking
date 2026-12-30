@@ -67,18 +67,11 @@ export interface UserLocation {
   isCustom?: boolean;
 }
 
-export type AiProvider =
-  | 'gemini'
-  | 'nemotron-ultra'
-  | 'nemotron-super'
-  | 'nemotron-49b'
-  | 'nemotron-nano'
-  | 'gemma-4'
-  | 'gpt-oss';
+export type AiProvider = 'gemini' | 'nemotron-ultra';
 
 export interface AiProviderOption {
   id: AiProvider;
   name: string;
   model: string;
-  vendor: 'Google' | 'NVIDIA' | 'OpenAI';
+  vendor: 'Google' | 'NVIDIA';
 }
