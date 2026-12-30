@@ -38,9 +38,6 @@ export default function App() {
   // 各城市的即時可用車位數 (供 Header 頁籤動態計算 Badge)
   const emptyCountByCity = useMemo<Record<string, number>>(() => {
     const map: Record<string, number> = {};
-    Object.keys(CITIES).forEach(cId => {
-      map[cId] = 0;
-    });
     spots.forEach((s) => {
       if (isGeneral(s)) {
         map[s.city] = (map[s.city] || 0) + (availableCount(s) ?? 0);

@@ -88,7 +88,7 @@ export default async function handler(req: any, res: any) {
 - 目前篩選範圍的一般空車位：${context?.filteredVacancy ?? '未提供'} 格，分布在 ${context?.filteredSpotCount ?? 0} 處路段與停車場
 - 當前選中車格/場站：${context?.selectedSpotName || '未選擇'}
 ${roadContext ? `
-【使用者詢問路段的即時資料】（詢問該路段車位時，請直接引用以下數字，不要自行加總或推估；「無即時資料」不等於沒有空位）：
+【使用者詢問路段的即時資料】（詢問該路段車位時，請直接引用以下數字，不要自行加總或推估；「無即時資料」不等於沒有空位；標示「僅 N 格有回報」時必須一併說明，實際空位可能更多）：
 ${roadContext}
 ` : ''}
 【專業知識庫（僅在使用者提問直接相關時引用，切勿主動附加無關項）】：
