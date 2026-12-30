@@ -40,8 +40,11 @@ function describe(spot: ParkingSpot): string {
   const total = totalCount(spot);
   const state = avail === null ? '無即時資料' : `空位 ${avail} 格`;
   const estimate = spot.sensorDetail?.dataSource === 'estimate' ? '，官方概估' : '';
+  // 臺北市部分路段只有少數車格有感測器，需註明涵蓋範圍，避免把沒回報的格子當成有車
+  const sensors = spot.sensorDetail?.totalSensors;
+  const coverage = avail !== null && sensors && total && sensors < total ? `，僅 ${sensors} 格有回報` : '';
   const type = isOffstreet(spot) || spot.typeLabel === '一般車格' ? '' : `，${spot.typeLabel}`;
-  return `- ${spot.roadName}：${state}${total ? `／共 ${total} 格` : ''}${estimate}${type}`;
+  return `- ${spot.roadName}：${state}${total ? `／共 ${total} 格` : ''}${coverage}${estimate}${type}`;
 }
 
 function section(title: string, spots: ParkingSpot[]): string {
