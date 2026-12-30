@@ -41,7 +41,7 @@ export const NearbySpotList: React.FC<NearbySpotListProps> = ({
               <h2 className="text-xs sm:text-sm font-bold text-slate-800 uppercase tracking-wider flex items-center gap-2">
                 附近空位列表
                 <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] px-2 py-0.2 rounded-full font-bold">
-                  共 {spots.length} 格
+                  共 {spots.length} 處
                 </span>
               </h2>
               <p className="text-[11px] text-slate-500">依距離由近至遠排序 ({cityName})</p>

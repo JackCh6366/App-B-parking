@@ -1,4 +1,5 @@
 import { ParkingSpot } from '../types/parking';
+import { availableCount, isGeneral, isOffstreet, totalCount } from './availability';
 
 const CN_DIGITS = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
 const MAX_LINES = 20;
@@ -17,23 +18,6 @@ function mainRoads(name: string): string[] {
   if (!m) return [];
   return m[2] ? [m[1], m[1] + m[2]] : [m[1]];
 }
-
-/** 空位數；沒有即時資料時回傳 null，不可當成 0 */
-function availableCount(spot: ParkingSpot): number | null {
-  if (spot.sensorDetail) {
-    if (spot.sensorDetail.dataSource === 'none' || spot.status === 'unknown') return null;
-    return spot.sensorDetail.emptyCount ?? null;
-  }
-  const raw = parseInt(spot.rawSourceData?.availablecar, 10);
-  return isNaN(raw) || raw < 0 ? null : raw;
-}
-
-function totalCount(spot: ParkingSpot): number | null {
-  const total = spot.sensorDetail?.totalSpaces ?? parseInt(spot.rawSourceData?.totalcar, 10);
-  return total && total > 0 ? total : null;
-}
-
-const isOffstreet = (spot: ParkingSpot) => spot.typeLabel === '路外停車場';
 
 function describe(spot: ParkingSpot): string {
   const avail = availableCount(spot);
@@ -82,7 +66,9 @@ function lookup(question: string, spots: ParkingSpot[]): string | null {
         const address = normalize(String(s.rawSourceData?.address ?? ''));
         return address.includes(road) || normalize(s.roadName).includes(road);
       });
-      const parts = [`【${target}】`, section('路邊停車', roadside)];
+      const parts = [`【${target}】`, section('路邊一般車格', roadside.filter(isGeneral))];
+      const special = roadside.filter((spot) => !isGeneral(spot));
+      if (special.length > 0) parts.push(section('專用車格（一般小型車不可停）', special));
       if (lots.length > 0) parts.push(section('同路名的路外停車場', lots));
       return parts.join('\n');
     }).join('\n\n');

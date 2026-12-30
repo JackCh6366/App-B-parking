@@ -1,4 +1,5 @@
 import { ParkingSpot } from '../types/parking';
+import { availableCount } from './availability';
 
 export interface SpotDisplayInfo {
   statusBadge: {
@@ -26,14 +27,14 @@ export function getSpotDisplayInfo(spot: ParkingSpot): SpotDisplayInfo {
     case 'empty':
       statusBadge = {
         bg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-        text: '目前空閒',
+        text: `空位 ${availableCount(spot) ?? '?'} 格`,
         dot: 'bg-emerald-500 animate-pulse'
       };
       break;
     case 'occupied':
       statusBadge = {
         bg: 'bg-rose-50 text-rose-700 border-rose-200',
-        text: '使用中',
+        text: '目前已滿',
         dot: 'bg-rose-500'
       };
       break;

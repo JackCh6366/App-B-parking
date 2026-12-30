@@ -358,6 +358,7 @@ export default async function handler(req: any, res: any) {
   // 1. 快取新鮮（60秒內）：直接回傳
   if (isFresh(cached, CACHE_TTL_MS)) {
     res.setHeader('X-Cache', 'HIT');
+    res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
     return res.status(200).json(cached!.data);
   }
 
@@ -367,9 +368,11 @@ export default async function handler(req: any, res: any) {
     if (freshData.length > 0) {
       await setCachedData(CACHE_KEY, freshData);
       res.setHeader('X-Cache', 'REFRESHED');
+      res.setHeader('X-Fetched-At', new Date().toISOString());
       return res.status(200).json(freshData);
     }
     res.setHeader('X-Cache', 'STALE-FALLBACK');
+    res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
     return res.status(200).json(cached!.data);
   }
 
@@ -379,6 +382,7 @@ export default async function handler(req: any, res: any) {
   if (freshData.length === 0) {
     if (cached) {
       res.setHeader('X-Cache', 'STALE-ERROR');
+      res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
       return res.status(200).json(cached.data);
     }
     return res.status(502).json({ error: '無法取得臺北市即時車位資料，請 5 分鐘後再試' });
@@ -386,5 +390,6 @@ export default async function handler(req: any, res: any) {
 
   await setCachedData(CACHE_KEY, freshData);
   res.setHeader('X-Cache', 'MISS');
+  res.setHeader('X-Fetched-At', new Date().toISOString());
   return res.status(200).json(freshData);
 }

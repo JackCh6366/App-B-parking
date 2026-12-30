@@ -101,7 +101,7 @@ function extractTaipeiDistrict(roadName: string): { district: string; center: [n
   return { district: '其他區', center: TAIPEI_DISTRICT_CENTERS['中山區'] };
 }
 
-function adaptTaipeiData(rawData: any[]): ParkingSpot[] {
+function adaptTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): ParkingSpot[] {
   if (!Array.isArray(rawData)) return [];
 
   return rawData.map((item, index) => {
@@ -146,7 +146,7 @@ function adaptTaipeiData(rawData: any[]): ParkingSpot[] {
         typeLabel: '路外停車場',
         feeInfo: item.payex || '依現場告示',
         payTime: item.serviceTime || '24小時',
-        updatedAt: item.updateTime || new Date().toISOString(),
+        updatedAt: item.updateTime || fetchedAt,
         rawSourceData: item,
       };
     }
@@ -260,10 +260,10 @@ function adaptTaipeiData(rawData: any[]): ParkingSpot[] {
     } else if (roadName.includes('身障') || roadName.includes('身心障礙')) {
       spotType = 'disability';
       typeLabel = '身障專用格';
-    } else if (roadName.includes('孕婦') || roadName.includes('親')) {
+    } else if (roadName.includes('孕婦') || roadName.includes('親子')) {
       spotType = 'maternity';
       typeLabel = '孕婦親子格';
-    } else if (roadName.includes('充') || roadName.includes('綠')) {
+    } else if (roadName.includes('充電')) {
       spotType = 'charging';
       typeLabel = '綠能充電格';
     } else if (roadName.includes('卸貨') || roadName.includes('貨')) {
@@ -275,7 +275,7 @@ function adaptTaipeiData(rawData: any[]): ParkingSpot[] {
     const endTime = item.roadSegtimeEnd || '20:00';
     const payTime = `${startTime}-${endTime}`;
 
-    let updatedAt = new Date().toISOString();
+    let updatedAt = fetchedAt;
     if (item.roadSegUpdatetime && typeof item.roadSegUpdatetime === 'string' && item.roadSegUpdatetime.length >= 15) {
       const u = item.roadSegUpdatetime;
       updatedAt = `${u.slice(0, 4)}-${u.slice(4, 6)}-${u.slice(6, 8)}T${u.slice(9, 11)}:${u.slice(11, 13)}:${u.slice(13, 15)}`;
@@ -314,9 +314,11 @@ export async function fetchRealSpotsForCity(cityId: string): Promise<ParkingSpot
   }
   
   const data = await response.json();
+  // 來源未提供時間時，使用伺服器實際抓取的時間，而不是使用者開啟畫面的時間
+  const fetchedAt = response.headers.get('X-Fetched-At') || new Date().toISOString();
   const adapter = CITY_DATA_ADAPTERS[cityId];
   if (adapter) {
-    return adapter(data);
+    return adapter(data, fetchedAt);
   }
   return Array.isArray(data) ? data : [];
 }
@@ -358,15 +360,32 @@ const NTP_AREA_CODE_MAP: Record<string, string> = {
   '65000230': '八里區',
 };
 
-function adaptNewTaipeiData(rawData: any[]): ParkingSpot[] {
+// 新北市一般格以外的車格，一般小型車不可停，需與一般空位分開計算
+const NTP_SPECIAL_TYPES: Record<string, { type: SpotType; label: string }> = {
+  '汽車身心障礙專用': { type: 'disability', label: '身障專用格' },
+  '裝卸貨專用停車位': { type: 'loading', label: '裝卸貨專用' },
+  '大型車停車位': { type: 'loading', label: '大型車格' },
+  '機車停車位': { type: 'motorcycle', label: '機車格' },
+  '家長接送區': { type: 'loading', label: '家長接送區' },
+  '時段性禁停停車位': { type: 'loading', label: '時段性禁停格' },
+};
+
+function adaptNewTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): ParkingSpot[] {
   if (!Array.isArray(rawData)) return [];
 
   const grouped = new Map<string, any[]>();
+  const seenIds = new Set<string>();
   for (const item of rawData) {
     if (!item) continue;
+    // 來源更新途中分頁可能重複，以 id 去重
+    if (item.id !== undefined) {
+      if (seenIds.has(String(item.id))) continue;
+      seenIds.add(String(item.id));
+    }
     const district = item.district || item.area_name || item.AREA_NAME || NTP_AREA_CODE_MAP[item.areacode] || '新北市';
     const roadName = item.roadname || item.road_name || item.ROAD_NAME || item.address || '路段名稱';
-    const groupKey = `${district}__${roadName}`;
+    const special = NTP_SPECIAL_TYPES[item.name] ? item.name : '';
+    const groupKey = `${district}__${roadName}__${special}`;
     const existing = grouped.get(groupKey) || [];
     existing.push(item);
     grouped.set(groupKey, existing);
@@ -375,7 +394,8 @@ function adaptNewTaipeiData(rawData: any[]): ParkingSpot[] {
   const result: ParkingSpot[] = [];
 
   grouped.forEach((items, groupKey) => {
-    const [district, roadName] = groupKey.split('__');
+    const [district, roadName, special] = groupKey.split('__');
+    const spotKind = NTP_SPECIAL_TYPES[special] ?? { type: 'general' as SpotType, label: '一般車格' };
     let emptyCount = 0;
     let occupiedCount = 0;
     let offlineCount = 0;
@@ -397,12 +417,14 @@ function adaptNewTaipeiData(rawData: any[]): ParkingSpot[] {
     const feeInfo = firstItem.fee || firstItem.paycash || firstItem.pay || '20元/小時';
 
     items.forEach((item, idx) => {
-      const isFree = item.cellstatus === 'N' || item.parkingstatus === '2' || item.parkingstatus === 2 || item.is_free === '1' || item.status === '0' || item.status === 0 || item.STATUS === '0' || item.STATUS === 0;
-      const status: SpotStatus = isFree ? 'empty' : 'occupied';
-      const statusCode = isFree ? 0 : 1;
+      // parkingstatus：2 空位、1 有車；3、4、5 為無感測或異常，不可算成空位
+      const code = String(item.parkingstatus);
+      const status: SpotStatus = code === '2' ? 'empty' : code === '1' ? 'occupied' : 'maintenance';
+      const statusCode = status === 'empty' ? 0 : status === 'occupied' ? 1 : 2;
 
-      if (isFree) emptyCount++;
-      else occupiedCount++;
+      if (status === 'empty') emptyCount++;
+      else if (status === 'occupied') occupiedCount++;
+      else offlineCount++;
 
       const lat = parseFloat(item.latitude || item.lat || item.LATITUDE);
       const lng = parseFloat(item.longitude || item.lng || item.LONGITUDE);
@@ -423,16 +445,17 @@ function adaptNewTaipeiData(rawData: any[]): ParkingSpot[] {
     });
 
     const totalSpaces = items.length;
-    const roadStatus: SpotStatus = emptyCount > 0 ? 'empty' : 'occupied';
-    const roadStatusCode = emptyCount > 0 ? 0 : 1;
+    const roadStatus: SpotStatus = emptyCount > 0 ? 'empty' : occupiedCount > 0 ? 'occupied' : 'unknown';
+    const roadStatusCode = emptyCount > 0 ? 0 : occupiedCount > 0 ? 1 : 3;
 
-    const avgLat = validCoordCount > 0 ? Number((latSum / validCoordCount).toFixed(6)) : 25.0118;
-    const avgLng = validCoordCount > 0 ? Number((lngSum / validCoordCount).toFixed(6)) : 121.4658;
+    const avgLat = validCoordCount > 0 ? Number((latSum / validCoordCount).toFixed(6)) : null;
+    const avgLng = validCoordCount > 0 ? Number((lngSum / validCoordCount).toFixed(6)) : null;
 
-    const addressDesc = `即時空位: ${emptyCount} 格 | 有車: ${occupiedCount} 格 | 總格數: ${totalSpaces} 格 (即時動態感測)`;
+    const offlineText = offlineCount > 0 ? ` | 無訊號: ${offlineCount} 格` : '';
+    const addressDesc = `即時空位: ${emptyCount} 格 | 有車: ${occupiedCount} 格${offlineText} | 總格數: ${totalSpaces} 格 (即時動態感測)`;
 
     result.push({
-      id: `NTP-ROAD-${district}-${roadName}`,
+      id: `NTP-ROAD-${district}-${roadName}${special ? `-${special}` : ''}`,
       city: 'newtaipei',
       district,
       roadName,
@@ -441,11 +464,11 @@ function adaptNewTaipeiData(rawData: any[]): ParkingSpot[] {
       lng: avgLng,
       status: roadStatus,
       statusCode: roadStatusCode,
-      type: 'general',
-      typeLabel: '一般車格',
+      type: spotKind.type,
+      typeLabel: spotKind.label,
       feeInfo,
       payTime,
-      updatedAt: firstItem.update_time || new Date().toISOString(),
+      updatedAt: firstItem.update_time || fetchedAt,
       sensorDetail: {
         dataSource: 'realtime_sensor',
         emptyCount,
@@ -462,7 +485,7 @@ function adaptNewTaipeiData(rawData: any[]): ParkingSpot[] {
   return result;
 }
 
-function adaptTaichungData(rawData: any[]): ParkingSpot[] {
+function adaptTaichungData(rawData: any[], fetchedAt = new Date().toISOString()): ParkingSpot[] {
   if (!Array.isArray(rawData)) return [];
 
   const grouped = new Map<string, any[]>();
@@ -506,18 +529,13 @@ function adaptTaichungData(rawData: any[]): ParkingSpot[] {
     const feeInfo = firstItem.Fee || '20元/小時';
 
     items.forEach((item, idx) => {
-      const statusCode = Number(item.status ?? item.Status ?? 0);
-      let status: SpotStatus = 'empty';
-      if (statusCode === 1) {
-        status = 'occupied';
-        occupiedCount++;
-      } else if (statusCode === 2) {
-        status = 'maintenance';
-        offlineCount++;
-      } else {
-        status = 'empty';
-        emptyCount++;
-      }
+      // status：0 空位、1 有車、2 故障；缺值或其他代碼不可算成空位
+      const code = String(item.status ?? item.Status ?? '');
+      const status: SpotStatus = code === '0' ? 'empty' : code === '1' ? 'occupied' : 'maintenance';
+      const statusCode = status === 'empty' ? 0 : status === 'occupied' ? 1 : 2;
+      if (status === 'empty') emptyCount++;
+      else if (status === 'occupied') occupiedCount++;
+      else offlineCount++;
 
       const lat = parseFloat(item.Lat || item.Latitude || item.lat);
       const lng = parseFloat(item.Lng || item.Longitude || item.lng);
@@ -552,8 +570,8 @@ function adaptTaichungData(rawData: any[]): ParkingSpot[] {
       roadStatusCode = 2;
     }
 
-    const avgLat = validCoordCount > 0 ? Number((latSum / validCoordCount).toFixed(6)) : 24.1627;
-    const avgLng = validCoordCount > 0 ? Number((lngSum / validCoordCount).toFixed(6)) : 120.6471;
+    const avgLat = validCoordCount > 0 ? Number((latSum / validCoordCount).toFixed(6)) : null;
+    const avgLng = validCoordCount > 0 ? Number((lngSum / validCoordCount).toFixed(6)) : null;
 
     const offlineText = offlineCount > 0 ? ` | 維護中: ${offlineCount} 格` : '';
     const addressDesc = `即時空位: ${emptyCount} 格 | 有車: ${occupiedCount} 格${offlineText} | 總格數: ${totalSpaces} 格 (即時動態感測)`;
@@ -572,7 +590,7 @@ function adaptTaichungData(rawData: any[]): ParkingSpot[] {
       typeLabel: '一般車格',
       feeInfo,
       payTime,
-      updatedAt: firstItem.UpdateTime || new Date().toISOString(),
+      updatedAt: firstItem.UpdateTime || fetchedAt,
       sensorDetail: {
         dataSource: 'realtime_sensor',
         emptyCount,
@@ -591,7 +609,7 @@ function adaptTaichungData(rawData: any[]): ParkingSpot[] {
   return result;
 }
 
-export const CITY_DATA_ADAPTERS: Record<string, (data: any[]) => ParkingSpot[]> = {
+export const CITY_DATA_ADAPTERS: Record<string, (data: any[], fetchedAt?: string) => ParkingSpot[]> = {
   taipei: adaptTaipeiData,
   newtaipei: adaptNewTaipeiData,
   taichung: adaptTaichungData,

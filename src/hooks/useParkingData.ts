@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { City, FilterOptions, ParkingSpot, UserLocation } from '../types/parking';
 import { CITIES, CITIES_LIST, fetchParkingSpots } from '../services/parkingService';
 import { calculateDistanceMeters } from '../utils/distance';
+import { availableCount, isGeneral, occupiedCount, sumBy } from '../utils/availability';
 
 const defaultCityId = CITIES_LIST[0]?.id || 'newtaipei';
 const initialCity = CITIES[defaultCityId] || CITIES_LIST[0];
@@ -157,12 +158,14 @@ export function useParkingData() {
 
   // 車位狀態總計統計
   const stats = useMemo(() => {
-    const total = spots.length;
-    const empty = spots.filter(s => s.status === 'empty').length;
-    const occupied = spots.filter(s => s.status === 'occupied').length;
-    const maintenance = spots.filter(s => s.status === 'maintenance').length;
-    const charging = spots.filter(s => s.type === 'charging' && s.status === 'empty').length;
-    const disability = spots.filter(s => s.type === 'disability' && s.status === 'empty').length;
+    // 一律以「格」加總；spots 的一筆是一個路段或停車場，不可直接拿筆數當格數
+    const general = spots.filter(isGeneral);
+    const empty = sumBy(general, availableCount);
+    const occupied = sumBy(general, occupiedCount);
+    const total = empty + occupied;
+    const maintenance = sumBy(general, s => s.sensorDetail?.offlineCount);
+    const charging = sumBy(spots.filter(s => s.type === 'charging'), availableCount);
+    const disability = sumBy(spots.filter(s => s.type === 'disability'), availableCount);
 
     return {
       total,

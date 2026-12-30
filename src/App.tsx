@@ -10,6 +10,7 @@ import { AiCustomerServiceModal } from './components/AiCustomerServiceModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { CITIES } from './config/cities.config';
+import { availableCount, isGeneral } from './utils/availability';
 
 export default function App() {
   const {
@@ -41,8 +42,8 @@ export default function App() {
       map[cId] = 0;
     });
     spots.forEach((s) => {
-      if (s.status === 'empty') {
-        map[s.city] = (map[s.city] || 0) + 1;
+      if (isGeneral(s)) {
+        map[s.city] = (map[s.city] || 0) + (availableCount(s) ?? 0);
       }
     });
     return map;

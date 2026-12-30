@@ -50,7 +50,7 @@ export const CityStatsBanner: React.FC<CityStatsBannerProps> = ({ stats, cityNam
       {stats.maintenance > 0 && (
         <div className="flex items-center gap-1.5 shrink-0 text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">
           <Wrench className="w-3.5 h-3.5 text-amber-500" />
-          <span>維護中：{stats.maintenance} 格</span>
+          <span>無訊號：{stats.maintenance} 格</span>
         </div>
       )}
 

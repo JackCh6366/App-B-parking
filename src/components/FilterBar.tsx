@@ -119,7 +119,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             }`}>
               {filters.onlyAvailable && <Check className="w-3 h-3 stroke-[3]" />}
             </div>
-            <span>僅空位 ({totalMatchCount})</span>
+            <span>僅空位 ({totalMatchCount} 處)</span>
           </button>
         </div>
 

@@ -1,4 +1,7 @@
 {
+  "regions": [
+    "hnd1"
+  ],
   "buildCommand": "vite build",
   "outputDirectory": "dist",
   "framework": "vite",
