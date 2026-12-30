@@ -9,8 +9,8 @@ const PER_PAGE_TIMEOUT_MS = 8000; // 每頁8秒逾時
 // 官方每 2 分鐘會清空並重填整份資料，期間約 30 秒只有部分筆數 (仍回傳 200)
 const MIN_EXPECTED_ITEMS = 25000; // 正常約 3 萬筆，低於此數視為殘缺
 const MIN_RATIO_TO_LAST = 0.97; // 比上一份完整資料少 3% 以上也視為殘缺
-const RETRY_DELAY_MS = 7000;
-const RETRY_DEADLINE_MS = 30000;
+const RETRY_DELAY_MS = 5000;
+const RETRY_DEADLINE_MS = 34000;
 const SETTLE_CHECK_MS = 2500;
 
 // --- 自洽式持久化快取 (Upstash Redis + 記憶體備援) ---
