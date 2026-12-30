@@ -151,6 +151,7 @@ export default function App() {
         district={filters.district}
         searchQuery={filters.searchQuery}
         filteredSpotsCount={filteredSpots.length}
+        spots={spots}
         selectedSpot={selectedSpot}
       />
     </div>

@@ -66,6 +66,8 @@ export default async function handler(req: any, res: any) {
 
     const providerName = PROVIDER_NAMES[provider] || provider;
 
+    const roadContext = typeof context?.roadContext === 'string' ? context.roadContext.slice(0, 4000) : '';
+
     // 構建精簡化系統提示詞
     const systemInstruction = `
 你是一位精準、簡潔且精通台灣路邊與路外停車資訊的「停車位 AI 助理」。
@@ -83,9 +85,12 @@ export default async function handler(req: any, res: any) {
 - 城市：${context?.cityName || '新北市/臺中市/臺北市'}
 - 行政區：${context?.district || '全轄區'}
 - 搜尋關鍵字：${context?.searchQuery || '無'}
-- 當前篩選空車位數：${context?.filteredSpotCount ?? 0} 格
+- 目前篩選後的路段與停車場：${context?.filteredSpotCount ?? 0} 處（這是地點數，不是空車位數，不可當成車位數回答）
 - 當前選中車格/場站：${context?.selectedSpotName || '未選擇'}
-
+${roadContext ? `
+【使用者詢問路段的即時資料】（詢問該路段車位時，請直接引用以下數字，不要自行加總或推估；「無即時資料」不等於沒有空位）：
+${roadContext}
+` : ''}
 【專業知識庫（僅在使用者提問直接相關時引用，切勿主動附加無關項）】：
 1. 特殊車位類型：
    - 孕婦幼兒專用：須持粉紅識別證，違規占用罰 NT$600~1,200。

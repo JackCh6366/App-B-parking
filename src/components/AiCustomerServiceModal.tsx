@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Bot, Send, X, Sparkles, MessageSquare, Trash2, RefreshCw, ChevronRight, HelpCircle, AlertCircle, Cpu } from 'lucide-react';
 import { ParkingSpot, AiProvider } from '../types/parking';
 import { AI_PROVIDERS } from '../config/aiProviders.config';
+import { buildRoadContext } from '../utils/roadContext';
 
 interface Message {
   id: string;
@@ -15,6 +16,7 @@ interface AiCustomerServiceModalProps {
   district: string;
   searchQuery: string;
   filteredSpotsCount: number;
+  spots: ParkingSpot[];
   selectedSpot: ParkingSpot | null;
 }
 
@@ -31,6 +33,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
   district,
   searchQuery,
   filteredSpotsCount,
+  spots,
   selectedSpot,
 }) => {
   const [isOpen, setIsOpen] = useState(false);
@@ -93,6 +96,10 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
             district: district === 'all' ? '全轄區' : district,
             searchQuery: searchQuery || '無',
             filteredSpotCount: filteredSpotsCount,
+            roadContext: buildRoadContext(
+              newMessages.filter((m) => m.role === 'user').map((m) => m.content),
+              spots
+            ),
             selectedSpotName: selectedSpot ? `${selectedSpot.roadName} (${selectedSpot.addressDesc})` : '未選取',
           },
         }),
@@ -239,7 +246,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
             {/* 即時 Context 提示條 */}
             <div className="bg-indigo-50/80 border-b border-indigo-100 px-4 py-2 text-[11px] text-indigo-900 flex items-center justify-between">
               <span className="truncate">
-                💡 即時地圖：<strong className="text-indigo-700">{filteredSpotsCount}</strong> 個空車位
+                💡 即時地圖：<strong className="text-indigo-700">{filteredSpotsCount}</strong> 處符合篩選
                 {selectedSpot && ` | 已選格: ${selectedSpot.roadName}`}
               </span>
               <span className="text-emerald-700 font-semibold text-[10px] bg-emerald-100 px-1.5 py-0.5 rounded-full shrink-0">
