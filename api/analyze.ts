@@ -41,7 +41,7 @@ async function callGeminiWithTimeout(
         contents,
         config: {
           systemInstruction,
-          temperature: 0.7,
+          temperature: 0.2,
           abortSignal: controller.signal,
         },
       }),
@@ -77,6 +77,7 @@ export default async function handler(req: any, res: any) {
 3. 嚴格限定回答範圍：**僅回答使用者提問的核心問題**。未被使用者主動問及的知識庫內容（例如繳費管道、違規罰則、停車熱力圖、其他無關車格說明等）**絕對不要主動附加或發散說明**。
 4. 篇幅與精準度控制：單次回答原則上控制在 **150 字以內**，或使用 **不超過 3 點** 的精簡條列。在精簡的同時，必須確保核心資訊完整（如具體空位數、費率與時段、車格規範與罰則等），不因字數而遺漏提問重點。
 5. 一律使用正體中文（繁體中文），語氣客觀中立、精確明瞭。
+6. 只能依據下方 Context 與知識庫回答。知識庫沒有的細節（例如收費星期、不足時數的計算、累進級距、法規名稱）**一律不要補充或推測**；使用者問到時，請說明「以現場告示或主管機關公告為準」。
 
 【當前即時 Context】：
 - 城市：${context?.cityName || '新北市/臺中市/臺北市'}
@@ -200,7 +201,7 @@ export default async function handler(req: any, res: any) {
           body: JSON.stringify({
             model,
             messages: nvidiaMessages,
-            temperature: 0.7,
+            temperature: 0.2,
             max_tokens: 1024,
           }),
           signal: controller.signal,
