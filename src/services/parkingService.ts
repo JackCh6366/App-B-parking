@@ -159,9 +159,10 @@ function adaptTaipeiData(rawData: any[]): ParkingSpot[] {
 
     // 解析 cellStatusList 節點 (若存在實體地磁感測器)
     let hasCells = false;
-    let emptyCount = 0;   // cellStatus === '0'
-    let occupiedCount = 0; // cellStatus === '1'
-    let offlineCount = 0;  // cellStatus === '2'
+    // 臺北市 cellStatus：1 有車、2 空位，其餘視為感測異常（與臺中「0 空位、2 故障」不同）
+    let emptyCount = 0;
+    let occupiedCount = 0;
+    let offlineCount = 0;
     let totalSensors = 0;
 
     if (item.cellStatusList && item.cellStatusList.cell) {
@@ -173,9 +174,9 @@ function adaptTaipeiData(rawData: any[]): ParkingSpot[] {
         totalSensors = cells.length;
         cells.forEach((c: any) => {
           const st = String(c.cellStatus);
-          if (st === '0') emptyCount++;
+          if (st === '2') emptyCount++;
           else if (st === '1') occupiedCount++;
-          else if (st === '2') offlineCount++;
+          else offlineCount++;
         });
       }
     }
