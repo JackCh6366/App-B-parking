@@ -6,8 +6,12 @@ const NTP_BASE_URL = 'https://data.ntpc.gov.tw/api/datasets/54A507C4-C038-41B5-B
 const PAGE_SIZE = 2000;
 const MAX_PAGES = 20;
 const PER_PAGE_TIMEOUT_MS = 8000; // 每頁8秒逾時
-const MIN_EXPECTED_ITEMS = 20000; // 正常約 3 萬筆，低於此數視為殘缺
-const RETRY_DELAY_MS = 1500;
+// 官方每 2 分鐘會清空並重填整份資料，期間約 30 秒只有部分筆數 (仍回傳 200)
+const MIN_EXPECTED_ITEMS = 25000; // 正常約 3 萬筆，低於此數視為殘缺
+const MIN_RATIO_TO_LAST = 0.97; // 比上一份完整資料少 3% 以上也視為殘缺
+const RETRY_DELAY_MS = 7000;
+const RETRY_DEADLINE_MS = 30000;
+const SETTLE_CHECK_MS = 2500;
 
 // --- 自洽式持久化快取 (Upstash Redis + 記憶體備援) ---
 interface CacheEnvelope<T> {
@@ -95,11 +99,11 @@ interface NewTaipeiResult {
 }
 
 /** 單頁抓取；失敗時回傳 null，與「這頁沒有資料」([]) 區分 */
-async function fetchPage(page: number): Promise<any[] | null> {
+async function fetchPage(page: number, size: number = PAGE_SIZE): Promise<any[] | null> {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), PER_PAGE_TIMEOUT_MS);
   try {
-    const response = await fetch(`${NTP_BASE_URL}?page=${page}&size=${PAGE_SIZE}`, {
+    const response = await fetch(`${NTP_BASE_URL}?page=${page}&size=${size}`, {
       method: 'GET',
       headers: {
         'Accept': 'application/json',
@@ -121,11 +125,16 @@ async function fetchPage(page: number): Promise<any[] | null> {
   }
 }
 
-async function fetchAllPages(): Promise<NewTaipeiResult> {
+async function fetchAllPages(minItems: number): Promise<NewTaipeiResult> {
   const pages = await Promise.all(Array.from({ length: MAX_PAGES }, (_, page) => fetchPage(page)));
   const data = pages.flatMap(page => page ?? []);
-  // 每頁都成功、且總筆數合理才算完整；官方重建資料時會短暫只回傳一小部分
-  const isComplete = pages.every(page => page !== null) && data.length >= MIN_EXPECTED_ITEMS;
+  let isComplete = pages.every(page => page !== null) && data.length >= minItems;
+  if (isComplete) {
+    // 再看最後一筆之後是否又長出新資料；有的話代表官方仍在重填
+    await new Promise(resolve => setTimeout(resolve, SETTLE_CHECK_MS));
+    const next = await fetchPage(data.length, 1);
+    isComplete = next !== null && next.length === 0;
+  }
   if (!isComplete) {
     const failed = pages.filter(page => page === null).length;
     console.error(`NewTaipei incomplete: ${data.length} items, ${failed} failed pages`);
@@ -151,10 +160,14 @@ export default async function handler(req: any, res: any) {
     return sendData(res, 'HIT', cached!.timestamp, cached!.data);
   }
 
-  let result = await fetchAllPages();
-  if (!result.isComplete) {
+  const usableStale = isFresh(cached, STALE_SERVE_MS);
+  const minItems = Math.max(MIN_EXPECTED_ITEMS, usableStale ? Math.floor(cached!.data.length * MIN_RATIO_TO_LAST) : 0);
+  const startedAt = Date.now();
+  let result = await fetchAllPages(minItems);
+  // 有上一份完整資料時直接沿用，不讓使用者等；沒有時才等官方重填完成
+  while (!result.isComplete && !usableStale && Date.now() - startedAt < RETRY_DEADLINE_MS) {
     await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
-    result = await fetchAllPages();
+    result = await fetchAllPages(minItems);
   }
 
   if (result.isComplete) {
@@ -163,7 +176,7 @@ export default async function handler(req: any, res: any) {
   }
 
   // 抓不完整時不可顯示殘缺數字：改用上一份完整資料 (畫面會顯示當時的抓取時間)
-  if (isFresh(cached, STALE_SERVE_MS)) {
+  if (usableStale) {
     return sendData(res, 'STALE-FALLBACK', cached!.timestamp, cached!.data);
   }
   return res.status(502).json({ error: '新北市官方資料暫時不完整，請稍後再試' });

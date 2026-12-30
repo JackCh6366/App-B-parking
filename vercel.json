@@ -7,7 +7,7 @@
   "framework": "vite",
   "functions": {
     "api/parking/*.ts": {
-      "maxDuration": 30
+      "maxDuration": 60
     }
   }
 }
