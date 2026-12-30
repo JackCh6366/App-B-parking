@@ -83,11 +83,7 @@ function lookup(question: string, spots: ParkingSpot[]): string | null {
         return address.includes(road) || normalize(s.roadName).includes(road);
       });
       const parts = [`【${target}】`, section('路邊停車', roadside)];
-      if (lots.length > 0) {
-        // 路外停車場的即時來源尚待確認是否仍在更新，先只提供名稱與總格數
-        const list = lots.slice(0, 5).map((s) => `${s.roadName}${totalCount(s) ? `（共 ${totalCount(s)} 格）` : ''}`);
-        parts.push(`附近路外停車場（空位請以現場為準）：${list.join('、')}`);
-      }
+      if (lots.length > 0) parts.push(section('同路名的路外停車場', lots));
       return parts.join('\n');
     }).join('\n\n');
   }

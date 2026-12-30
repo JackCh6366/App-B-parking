@@ -188,34 +188,39 @@ interface ParkAvailability {
   parks: any[];
 }
 
-/** 在解析後的 XML 物件中尋找指定名稱的節點（不分大小寫、不限層級） */
+/** 在解析後的 XML 物件中尋找指定名稱的節點（不限層級） */
 function findNode(node: any, name: string): any {
-  if (!node || typeof node !== 'object') return undefined;
-  for (const [key, value] of Object.entries(node)) {
-    if (key.toLowerCase() === name) return value;
-  }
+  if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined;
+  if (node[name] !== undefined) return node[name];
   for (const value of Object.values(node)) {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      const found = findNode(value, name);
-      if (found !== undefined) return found;
-    }
+    const found = findNode(value, name);
+    if (found !== undefined) return found;
   }
   return undefined;
 }
 
-/** 解析更新時間，來源未標示時區，一律視為臺灣時間 */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * 解析來源時間，格式如「Wed Dec 30 12:50:00 CST 2026」。
+ * CST 在此指臺灣時間 (UTC+8)，不可交給 Date.parse（會當成美國中部時間）。
+ */
 function parseTaipeiTime(value: unknown): Date | null {
-  const m = String(value ?? '').match(/(\d{4})[-/]?(\d{1,2})[-/]?(\d{1,2})[T\s]*(\d{1,2}):?(\d{2}):?(\d{2})?/);
-  if (!m) return null;
-  const [, y, mo, d, h, mi, s] = m;
-  const date = new Date(Date.UTC(+y, +mo - 1, +d, +h - 8, +mi, +(s || 0)));
-  return isNaN(date.getTime()) ? null : date;
+  const m = String(value ?? '').match(/([A-Z][a-z]{2}) (\d{1,2}) (\d{1,2}):(\d{2}):(\d{2}) \w+ (\d{4})/);
+  const month = m ? MONTHS.indexOf(m[1]) : -1;
+  if (!m || month < 0) return null;
+  return new Date(Date.UTC(+m[6], month, +m[2], +m[3] - 8, +m[4], +m[5]));
 }
 
 /** 解析路外停車場剩餘車位 XML；資料過舊時回傳空清單，不以舊數字充當即時空位 */
 function parseParkAvailXml(xmlText: string): ParkAvailability {
   try {
-    const parsed = new XMLParser({ ignoreAttributes: true, trimValues: true, parseTagValue: false }).parse(xmlText);
+    const parsed = new XMLParser({
+      ignoreAttributes: true,
+      trimValues: true,
+      parseTagValue: false,
+      transformTagName: (tag) => tag.toLowerCase(), // XML 版欄位為全大寫，轉小寫以沿用原欄位名
+    }).parse(xmlText);
     const node = findNode(parsed, 'park');
     const parks = Array.isArray(node) ? node : node ? [node] : [];
     const updated = parseTaipeiTime(findNode(parsed, 'updatetime'));
@@ -223,11 +228,11 @@ function parseParkAvailXml(xmlText: string): ParkAvailability {
       console.warn('Taipei park availability XML has no park nodes');
       return { updatedAt: null, parks: [] };
     }
-    if (updated && Date.now() - updated.getTime() > PARK_AVAIL_MAX_AGE_MS) {
-      console.warn(`Taipei park availability is stale: ${updated.toISOString()}`);
-      return { updatedAt: updated.toISOString(), parks: [] };
+    if (!updated || Date.now() - updated.getTime() > PARK_AVAIL_MAX_AGE_MS) {
+      console.warn(`Taipei park availability is stale or undated: ${updated?.toISOString() ?? 'unknown'}`);
+      return { updatedAt: updated?.toISOString() ?? null, parks: [] };
     }
-    return { updatedAt: updated ? updated.toISOString() : null, parks };
+    return { updatedAt: updated.toISOString(), parks };
   } catch (e) {
     console.error('Failed to parse park availability XML:', e);
     return { updatedAt: null, parks: [] };
