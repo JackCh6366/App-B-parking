@@ -85,7 +85,7 @@ export default async function handler(req: any, res: any) {
 - 城市：${context?.cityName || '新北市/臺中市/臺北市'}
 - 行政區：${context?.district || '全轄區'}
 - 搜尋關鍵字：${context?.searchQuery || '無'}
-- 目前篩選後的路段與停車場：${context?.filteredSpotCount ?? 0} 處（這是地點數，不是空車位數，不可當成車位數回答）
+- 目前篩選範圍的一般空車位：${context?.filteredVacancy ?? '未提供'} 格，分布在 ${context?.filteredSpotCount ?? 0} 處路段與停車場
 - 當前選中車格/場站：${context?.selectedSpotName || '未選擇'}
 ${roadContext ? `
 【使用者詢問路段的即時資料】（詢問該路段車位時，請直接引用以下數字，不要自行加總或推估；「無即時資料」不等於沒有空位）：

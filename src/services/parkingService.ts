@@ -302,7 +302,31 @@ function adaptTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): 
   });
 }
 
+const TAICHUNG_DIRECT_URL =
+  'https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=1744bc00-cd16-48f3-9632-309f364662bb';
+
+/** 臺中市府會阻擋境外主機，改由使用者的瀏覽器直接向官方取得；失敗時回傳 null，再走伺服器 */
+async function fetchTaichungDirect(): Promise<ParkingSpot[] | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(TAICHUNG_DIRECT_URL, { signal: controller.signal });
+    if (!response.ok) return null;
+    const json = await response.json();
+    const rows = Array.isArray(json) ? json : json?.result || json?.records || [];
+    return rows.length > 0 ? adaptTaichungData(rows, new Date().toISOString()) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export async function fetchRealSpotsForCity(cityId: string): Promise<ParkingSpot[]> {
+  if (cityId === 'taichung') {
+    const direct = await fetchTaichungDirect();
+    if (direct) return direct;
+  }
   const response = await fetch(`/api/parking/${cityId}`);
   if (!response.ok) {
     let errMessage = '無法取得即時車位資料，請 5 分鐘後再試';
@@ -492,14 +516,18 @@ function adaptTaichungData(rawData: any[], fetchedAt = new Date().toISOString())
   for (const item of rawData) {
     if (!item) continue;
     const secId = String(item.Section_ID || item.section_id || '000');
-    const existing = grouped.get(secId) || [];
+    // PS_type：0 為一般車格，其餘為專用格，需分開計算
+    const special = String(item.PS_type ?? item.ps_type ?? '0') !== '0';
+    const groupKey = `${secId}__${special ? '1' : ''}`;
+    const existing = grouped.get(groupKey) || [];
     existing.push(item);
-    grouped.set(secId, existing);
+    grouped.set(groupKey, existing);
   }
 
   const result: ParkingSpot[] = [];
 
-  grouped.forEach((items, secId) => {
+  grouped.forEach((items, groupKey) => {
+    const [secId, special] = groupKey.split('__');
     const secInfo = TAICHUNG_SECTION_MAP[secId];
     const rawRoadName = secInfo?.roadName || (secId !== '000' ? `路段 #${secId}` : '路段名稱');
     const district = secInfo?.district || TAICHUNG_SECTION_DISTRICT_MAP[secId] || '其他區';
@@ -577,7 +605,7 @@ function adaptTaichungData(rawData: any[], fetchedAt = new Date().toISOString())
     const addressDesc = `即時空位: ${emptyCount} 格 | 有車: ${occupiedCount} 格${offlineText} | 總格數: ${totalSpaces} 格 (即時動態感測)`;
 
     result.push({
-      id: `TCC-ROAD-${secId}`,
+      id: `TCC-ROAD-${secId}${special ? '-special' : ''}`,
       city: 'taichung',
       district,
       roadName,
@@ -586,8 +614,8 @@ function adaptTaichungData(rawData: any[], fetchedAt = new Date().toISOString())
       lng: avgLng,
       status: roadStatus,
       statusCode: roadStatusCode,
-      type: 'general',
-      typeLabel: '一般車格',
+      type: special ? 'loading' : 'general',
+      typeLabel: special ? '專用車格' : '一般車格',
       feeInfo,
       payTime,
       updatedAt: firstItem.UpdateTime || fetchedAt,

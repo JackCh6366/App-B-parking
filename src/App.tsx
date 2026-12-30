@@ -10,7 +10,7 @@ import { AiCustomerServiceModal } from './components/AiCustomerServiceModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { CITIES } from './config/cities.config';
-import { availableCount, isGeneral } from './utils/availability';
+import { availableCount, isGeneral, sumBy } from './utils/availability';
 
 export default function App() {
   const {
@@ -152,6 +152,7 @@ export default function App() {
         district={filters.district}
         searchQuery={filters.searchQuery}
         filteredSpotsCount={filteredSpots.length}
+        filteredVacancy={sumBy(filteredSpots.filter(isGeneral), availableCount)}
         spots={spots}
         selectedSpot={selectedSpot}
       />

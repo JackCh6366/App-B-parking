@@ -12,9 +12,14 @@ function normalize(text: string): string {
     .replace(/(10|[1-9])段/g, (_, d) => `${CN_DIGITS[Number(d)]}段`);
 }
 
+/** 去除官方路名前的內部代碼，例如「3127MDN(04543) 明道國小…」 */
+const spotName = (spot: ParkingSpot) => normalize(spot.roadName.replace(/^約\s*/, '').replace(/^[0-9A-Z]+\(\d+\)\s*/, ''));
+
+const FILLER = /請問|現在|目前|附近|周邊|旁邊|有沒有|是否|多少|還有|還剩|剩餘|剩下|幾個|幾格|空位|空車位|停車位|停車格|車位|車格|停車場|停車|路邊|可以停|可停|能停|位子|位置|哪裡|哪邊|嗎|呢|的|有|在|[?？!！,，。、\s]/g;
+
 /** 取出「○○路」「○○路三段」等主要路名 */
 function mainRoads(name: string): string[] {
-  const m = name.match(/^(?:約)?([\u4e00-\u9fff]+?(?:大道|路|街))([一二三四五六七八九十]段)?/);
+  const m = name.match(/^([\u4e00-\u9fff\d]+?(?:大道|路|街))([一二三四五六七八九十]段)?/);
   if (!m) return [];
   return m[2] ? [m[1], m[1] + m[2]] : [m[1]];
 }
@@ -49,7 +54,7 @@ function lookup(question: string, spots: ParkingSpot[]): string | null {
   const q = normalize(question);
   const names = new Set<string>();
   spots.forEach((s) => {
-    mainRoads(normalize(s.roadName)).forEach((r) => names.add(r));
+    mainRoads(spotName(s)).forEach((r) => names.add(r));
   });
 
   // 取問句中出現的路名，只保留最長的（避免「忠孝東路」蓋過「忠孝東路四段」）
@@ -60,11 +65,11 @@ function lookup(question: string, spots: ParkingSpot[]): string | null {
     return roads.slice(0, 3).map((road) => {
       const lane = q.slice(q.indexOf(road) + road.length).match(/^(\d+巷(?:\d+弄)?)/)?.[1] ?? '';
       const target = road + lane;
-      const roadside = spots.filter((s) => !isOffstreet(s) && normalize(s.roadName).replace(/^約/, '').startsWith(target));
+      const roadside = spots.filter((s) => !isOffstreet(s) && spotName(s).startsWith(target));
       const lots = lane ? [] : spots.filter((s) => {
         if (!isOffstreet(s)) return false;
         const address = normalize(String(s.rawSourceData?.address ?? ''));
-        return address.includes(road) || normalize(s.roadName).includes(road);
+        return address.includes(road) || spotName(s).includes(road);
       });
       const parts = [`【${target}】`, section('路邊一般車格', roadside.filter(isGeneral))];
       const special = roadside.filter((spot) => !isGeneral(spot));
@@ -72,6 +77,18 @@ function lookup(question: string, spots: ParkingSpot[]): string | null {
       if (lots.length > 0) parts.push(section('同路名的路外停車場', lots));
       return parts.join('\n');
     }).join('\n\n');
+  }
+
+  // 沒有路名時，用地標或停車場名稱比對，例如「大巨蛋有位子嗎」
+  for (const word of q.replace(FILLER, ' ').split(' ').filter((w) => w.length >= 2)) {
+    const matched = spots.filter((s) => spotName(s).includes(word));
+    if (matched.length === 0 || matched.length > 40) continue;
+    const parts = [`【名稱含「${word}」】`];
+    const roadside = matched.filter((s) => !isOffstreet(s) && isGeneral(s));
+    const lots = matched.filter(isOffstreet);
+    if (roadside.length > 0) parts.push(section('路邊一般車格', roadside));
+    if (lots.length > 0) parts.push(section('路外停車場', lots));
+    if (parts.length > 1) return parts.join('\n');
   }
 
   const asked = q.match(/[\u4e00-\u9fff]{1,4}(?:大道|路|街)(?!邊|外|段|名|線)/)?.[0];
