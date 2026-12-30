@@ -56,7 +56,8 @@ export const Header: React.FC<HeaderProps> = ({
               {Object.keys(CITIES).map((cityKey) => {
                 const info: CityInfo = CITIES[cityKey];
                 const isActive = currentCity === cityKey;
-                const count = emptyCountByCity[cityKey] || 0;
+                // 只載入目前選取的城市；其他城市尚無資料，不可顯示成 0 格
+                const count = emptyCountByCity[cityKey];
 
                 return (
                   <button
@@ -69,15 +70,17 @@ export const Header: React.FC<HeaderProps> = ({
                     }`}
                   >
                     <span>{info.name}</span>
-                    <span
-                      className={`text-[10px] px-2 py-0.2 rounded-full font-bold ${
-                        isActive
-                          ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                          : 'bg-slate-200 text-slate-600'
-                      }`}
-                    >
-                      {count} 格空位
-                    </span>
+                    {count !== undefined && (
+                      <span
+                        className={`text-[10px] px-2 py-0.2 rounded-full font-bold ${
+                          isActive
+                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {count.toLocaleString()} 格空位
+                      </span>
+                    )}
                   </button>
                 );
               })}

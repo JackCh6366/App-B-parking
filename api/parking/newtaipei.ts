@@ -1,11 +1,13 @@
-const CACHE_KEY = 'newtaipei';
+const CACHE_KEY = 'newtaipei-v2'; // v2：只存完整資料
 const CACHE_TTL_MS = 300000; // 5分鐘：視為新鮮
-const STALE_SERVE_MS = 600000; // 過期後10分鐘內仍可先頂著用
+const STALE_SERVE_MS = 1800000; // 官方資料不完整時，30分鐘內的完整資料仍可頂著用
 
 const NTP_BASE_URL = 'https://data.ntpc.gov.tw/api/datasets/54A507C4-C038-41B5-BF60-BBECB9D052C6/json';
 const PAGE_SIZE = 2000;
 const MAX_PAGES = 20;
 const PER_PAGE_TIMEOUT_MS = 8000; // 每頁8秒逾時
+const MIN_EXPECTED_ITEMS = 20000; // 正常約 3 萬筆，低於此數視為殘缺
+const RETRY_DELAY_MS = 1500;
 
 // --- 自洽式持久化快取 (Upstash Redis + 記憶體備援) ---
 interface CacheEnvelope<T> {
@@ -87,59 +89,55 @@ function isFresh(envelope: CacheEnvelope<unknown> | null, ttlMs: number): boolea
   return Date.now() - envelope.timestamp < ttlMs;
 }
 
-function isWithinStale(envelope: CacheEnvelope<unknown> | null, staleMs: number): boolean {
-  if (!envelope) return false;
-  return Date.now() - envelope.timestamp < staleMs;
-}
-
 interface NewTaipeiResult {
   data: any[];
   isComplete: boolean;
 }
 
-async function fetchAllPages(): Promise<NewTaipeiResult> {
-  const pagePromises = Array.from({ length: MAX_PAGES }, async (_, page) => {
-    const url = `${NTP_BASE_URL}?page=${page}&size=${PAGE_SIZE}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), PER_PAGE_TIMEOUT_MS);
-
-    try {
-      const response = await fetch(url, {
-        method: 'GET',
-        headers: {
-          'Accept': 'application/json',
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JackParkingHelper/1.0',
-        },
-        signal: controller.signal,
-      });
-
-      clearTimeout(timeoutId);
-
-      if (!response.ok) {
-        console.error(`NewTaipei page ${page} HTTP error: ${response.status}`);
-        return [];
-      }
-
-      const json = await response.json();
-      const pageData = Array.isArray(json) ? json : json?.result?.records || json?.result || [];
-      return pageData;
-    } catch (err: any) {
-      clearTimeout(timeoutId);
-      if (err?.name === 'AbortError') {
-        console.warn(`NewTaipei page ${page} timed out`);
-      } else {
-        console.error(`NewTaipei page ${page} error:`, err?.message || err);
-      }
-      return [];
+/** 單頁抓取；失敗時回傳 null，與「這頁沒有資料」([]) 區分 */
+async function fetchPage(page: number): Promise<any[] | null> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), PER_PAGE_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${NTP_BASE_URL}?page=${page}&size=${PAGE_SIZE}`, {
+      method: 'GET',
+      headers: {
+        'Accept': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) JackParkingHelper/1.0',
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      console.error(`NewTaipei page ${page} HTTP error: ${response.status}`);
+      return null;
     }
-  });
+    const json = await response.json();
+    return Array.isArray(json) ? json : json?.result?.records || json?.result || [];
+  } catch (err: any) {
+    console.error(`NewTaipei page ${page} error:`, err?.name === 'AbortError' ? 'timeout' : err?.message || err);
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
 
-  const pagesData = await Promise.all(pagePromises);
-  const allItems = pagesData.flat();
-  const successfulPages = pagesData.filter(p => p.length > 0).length;
-  const isComplete = successfulPages >= MAX_PAGES || (pagesData.length > 0 && pagesData[pagesData.length - 1].length < PAGE_SIZE);
+async function fetchAllPages(): Promise<NewTaipeiResult> {
+  const pages = await Promise.all(Array.from({ length: MAX_PAGES }, (_, page) => fetchPage(page)));
+  const data = pages.flatMap(page => page ?? []);
+  // 每頁都成功、且總筆數合理才算完整；官方重建資料時會短暫只回傳一小部分
+  const isComplete = pages.every(page => page !== null) && data.length >= MIN_EXPECTED_ITEMS;
+  if (!isComplete) {
+    const failed = pages.filter(page => page === null).length;
+    console.error(`NewTaipei incomplete: ${data.length} items, ${failed} failed pages`);
+  }
+  return { data, isComplete };
+}
 
-  return { data: allItems, isComplete };
+function sendData(res: any, cacheState: string, timestamp: number, data: any[]) {
+  res.setHeader('X-Cache', cacheState);
+  res.setHeader('X-Fetched-At', new Date(timestamp).toISOString());
+  res.setHeader('X-Cache-Items', String(data.length));
+  return res.status(200).json(data);
 }
 
 export default async function handler(req: any, res: any) {
@@ -147,52 +145,26 @@ export default async function handler(req: any, res: any) {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
+  // 快取只存完整資料
   const cached = await getCachedData<any[]>(CACHE_KEY);
-
-  // 1. 快取新鮮（5分鐘內）：直接回傳
   if (isFresh(cached, CACHE_TTL_MS)) {
-    res.setHeader('X-Cache', 'HIT');
-    res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
-    res.setHeader('X-Cache-Items', String(cached!.data.length));
-    res.setHeader('X-Cache-Complete', String(cached!.isComplete ?? true));
-    return res.status(200).json(cached!.data);
+    return sendData(res, 'HIT', cached!.timestamp, cached!.data);
   }
 
-  // 2. 快取過期但仍在 stale 容忍範圍（10分鐘內）：同步刷新，失敗則降級回傳舊資料
-  if (isWithinStale(cached, STALE_SERVE_MS)) {
-    const { data, isComplete } = await fetchAllPages();
-    if (data.length > 0) {
-      await setCachedData(CACHE_KEY, data, isComplete);
-      res.setHeader('X-Cache', 'REFRESHED');
-      res.setHeader('X-Fetched-At', new Date().toISOString());
-      res.setHeader('X-Cache-Items', String(data.length));
-      res.setHeader('X-Cache-Complete', String(isComplete));
-      return res.status(200).json(data);
-    }
-    res.setHeader('X-Cache', 'STALE-FALLBACK');
-    res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
-    res.setHeader('X-Cache-Items', String(cached!.data.length));
-    res.setHeader('X-Cache-Complete', String(cached!.isComplete ?? true));
-    return res.status(200).json(cached!.data);
+  let result = await fetchAllPages();
+  if (!result.isComplete) {
+    await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+    result = await fetchAllPages();
   }
 
-  // 3. 完全沒有可用快取：同步拉取全量資料
-  const { data, isComplete } = await fetchAllPages();
-
-  if (data.length === 0) {
-    if (cached) {
-      res.setHeader('X-Cache', 'STALE-ERROR');
-      res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
-      return res.status(200).json(cached.data);
-    }
-    return res.status(502).json({ error: '無法取得即時車位資料，請 5 分鐘後再試' });
+  if (result.isComplete) {
+    await setCachedData(CACHE_KEY, result.data, true);
+    return sendData(res, cached ? 'REFRESHED' : 'MISS', Date.now(), result.data);
   }
 
-  await setCachedData(CACHE_KEY, data, isComplete);
-
-  res.setHeader('X-Cache', 'MISS');
-  res.setHeader('X-Fetched-At', new Date().toISOString());
-  res.setHeader('X-Cache-Items', String(data.length));
-  res.setHeader('X-Cache-Complete', String(isComplete));
-  return res.status(200).json(data);
+  // 抓不完整時不可顯示殘缺數字：改用上一份完整資料 (畫面會顯示當時的抓取時間)
+  if (isFresh(cached, STALE_SERVE_MS)) {
+    return sendData(res, 'STALE-FALLBACK', cached!.timestamp, cached!.data);
+  }
+  return res.status(502).json({ error: '新北市官方資料暫時不完整，請稍後再試' });
 }
