@@ -37,7 +37,7 @@ export const SpotDetailDrawer: React.FC<SpotDetailDrawerProps> = ({
   const displayInfo = getSpotDisplayInfo(spot);
 
   const handleCopy = () => {
-    const text = `【${spot.city === 'newtaipei' ? '新北市' : spot.city === 'taipei' ? '臺北市' : '臺中市'}路邊停車格】\n車格編號：${spot.id}\n位置：${spot.district} ${spot.roadName} ${spot.addressDesc || ''}\n類型：${spot.typeLabel}\n費率：${spot.feeInfo}`;
+    const text = `【${spot.city === 'newtaipei' ? '新北市' : spot.city === 'taipei' ? '臺北市' : '臺中市'}路邊停車格】\n車格編號：${spot.id}\n位置：${spot.district} ${spot.roadName} ${spot.addressDesc || ''}\n類型：${spot.typeLabel}\n費率：${spot.feeInfo}${spot.feeNote ? `（${spot.feeNote}）` : ''}`;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -215,8 +215,8 @@ export const SpotDetailDrawer: React.FC<SpotDetailDrawerProps> = ({
               <span>收費說明與費率資訊</span>
             </div>
 
-            <div className="flex justify-between items-center py-1">
-              <span className="text-slate-500 font-medium">費率標準：</span>
+            <div className="flex justify-between items-start gap-3 py-1">
+              <span className="text-slate-500 font-medium shrink-0">費率標準：</span>
               <span className="text-slate-900 font-bold">{spot.feeInfo}</span>
             </div>
 
@@ -224,6 +224,10 @@ export const SpotDetailDrawer: React.FC<SpotDetailDrawerProps> = ({
               <span className="text-slate-500 font-medium">收費時段：</span>
               <span className="text-slate-700 font-semibold">{spot.payTime}</span>
             </div>
+
+            <p className="pt-2 border-t border-slate-200/80 text-xs text-slate-500 leading-relaxed">
+              {spot.feeNote ? `費率來源：${spot.feeNote}。` : ''}實際費用以現場公告為準。
+            </p>
           </div>
 
         </div>

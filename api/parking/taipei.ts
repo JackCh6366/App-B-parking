@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 
-const CACHE_KEY = 'taipei-v3'; // 資料來源改版時需更換，避免讀到舊格式快取
+const CACHE_KEY = 'taipei-v4'; // 資料來源改版時需更換，避免讀到舊格式快取
 const CACHE_TTL_MS = 60000; // 60 秒：視為新鮮
 const STALE_SERVE_MS = 300000; // 5 分鐘內：過期但仍可先頂著用
 
@@ -183,6 +183,11 @@ function parseRoadXml(xmlText: string): any[] {
   }
 }
 
+interface ParkDescription {
+  updatedAt: string; // ISO 時間；無法判讀時為空字串
+  parks: any[];
+}
+
 interface ParkAvailability {
   updatedAt: string | null; // ISO 時間；無法判讀時為 null
   parks: any[];
@@ -228,14 +233,14 @@ function parseParkNodes(xmlText: string): { parks: any[]; updated: Date | null }
 }
 
 /** 解析停車場基本資料 (名稱、費率、總格數) */
-function parseParkDescXml(xmlText: string): any[] {
+function parseParkDescXml(xmlText: string): ParkDescription {
   try {
-    const { parks } = parseParkNodes(xmlText);
+    const { parks, updated } = parseParkNodes(xmlText);
     if (parks.length === 0) console.warn('Taipei park description XML has no park nodes');
-    return parks;
+    return { updatedAt: updated?.toISOString() ?? '', parks };
   } catch (e) {
     console.error('Failed to parse park description XML:', e);
-    return [];
+    return { updatedAt: '', parks: [] };
   }
 }
 
@@ -259,7 +264,8 @@ function parseParkAvailXml(xmlText: string): ParkAvailability {
 }
 
 // 合併停車場基本資料與剩餘車位
-function mergeParks(descList: any[], avail: ParkAvailability): any[] {
+function mergeParks(desc: ParkDescription, avail: ParkAvailability): any[] {
+  const descList = desc.parks;
   const availList = avail.parks;
 
   const availMap = new Map<string, any>();
@@ -308,8 +314,8 @@ function mergeParks(descList: any[], avail: ParkAvailability): any[] {
       address: String(park.address || ''),
       lat,
       lng,
-      payex: String(park.payex || '依現場告示'),
-      serviceTime: String(park.servicetime || '24小時'),
+      payex: String(park.payex || ''),
+      serviceTime: String(park.servicetime || ''),
       totalcar: parseInt(park.totalcar, 10) || 0,
       totalmotor: parseInt(park.totalmotor, 10) || 0,
       availablecar: availItem ? (parseInt(availItem.availablecar, 10) ?? -99) : -99,
@@ -318,6 +324,7 @@ function mergeParks(descList: any[], avail: ParkAvailability): any[] {
       availablehandicap: availItem ? (parseInt(availItem.availablehandicap, 10) ?? -99) : -99,
       availablepregnancy: availItem ? (parseInt(availItem.availablepregnancy, 10) ?? -99) : -99,
       updateTime: avail.updatedAt || '',
+      descTime: desc.updatedAt, // 費率與總格數的資料時間
     });
   }
 
@@ -347,12 +354,12 @@ async function fetchFreshData(): Promise<any[]> {
 
     let parkData: any[] = [];
     if (parkDescRes.ok) {
-      const descList = parseParkDescXml(await parkDescRes.text());
+      const desc = parseParkDescXml(await parkDescRes.text());
       if (!parkAvailRes.ok) console.warn(`Taipei Park Avail XML fetch warning status: ${parkAvailRes.status}`);
       const avail = parkAvailRes.ok
         ? parseParkAvailXml(await parkAvailRes.text())
         : { updatedAt: null, parks: [] };
-      parkData = mergeParks(descList, avail);
+      parkData = mergeParks(desc, avail);
     } else {
       console.warn(`Taipei Park Desc XML fetch warning status: ${parkDescRes.status}`);
     }

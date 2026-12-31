@@ -1,3 +1,4 @@
+import { FEE_NOT_PROVIDED, buildFeeNote } from '../utils/fee';
 import { City, ParkingSpot, SpotStatus, SpotType } from '../types/parking';
 import { CITIES, CITIES_LIST, NEW_TAIPEI_DISTRICTS, TAICHUNG_DISTRICTS, TAIPEI_DISTRICTS } from '../config/cities.config';
 import { TAICHUNG_SECTION_DISTRICT_MAP } from '../config/taichungDistrictsMap';
@@ -101,6 +102,8 @@ function extractTaipeiDistrict(roadName: string): { district: string; center: [n
   return { district: '其他區', center: TAIPEI_DISTRICT_CENTERS['中山區'] };
 }
 
+const TAIPEI_FEE_SOURCE = '臺北市停車管理工程處';
+
 function adaptTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): ParkingSpot[] {
   if (!Array.isArray(rawData)) return [];
 
@@ -144,8 +147,9 @@ function adaptTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): 
         statusCode,
         type: 'general',
         typeLabel: '路外停車場',
-        feeInfo: item.payex || '依現場告示',
-        payTime: item.serviceTime || '24小時',
+        feeInfo: item.payex || FEE_NOT_PROVIDED,
+        payTime: item.serviceTime || FEE_NOT_PROVIDED,
+        feeNote: item.payex ? buildFeeNote(TAIPEI_FEE_SOURCE, item.descTime ? '資料時間' : '抓取時間', item.descTime || fetchedAt) : undefined,
         updatedAt: item.updateTime || fetchedAt,
         rawSourceData: item,
       };
@@ -271,9 +275,12 @@ function adaptTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): 
       typeLabel = '裝卸貨專用';
     }
 
-    const startTime = item.roadSegtimeStart || '07:00';
-    const endTime = item.roadSegtimeEnd || '20:00';
-    const payTime = `${startTime}-${endTime}`;
+    const payTime = item.roadSegtimeStart && item.roadSegtimeEnd
+      ? `${item.roadSegtimeStart}-${item.roadSegtimeEnd}`
+      : FEE_NOT_PROVIDED;
+    // 官方路邊費率只有金額（例如「50元」），沒有註明計時或計次
+    const roadFee = String(item.roadSegFee || '');
+    const feeInfo = /^\d+元$/.test(roadFee) ? `${roadFee}（計時或計次依現場公告）` : roadFee || FEE_NOT_PROVIDED;
 
     let updatedAt = fetchedAt;
     if (item.roadSegUpdatetime && typeof item.roadSegUpdatetime === 'string' && item.roadSegUpdatetime.length >= 15) {
@@ -293,8 +300,9 @@ function adaptTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()): 
       statusCode,
       type: spotType,
       typeLabel,
-      feeInfo: item.roadSegFee || '30元/小時',
+      feeInfo,
       payTime,
+      feeNote: roadFee ? buildFeeNote(TAIPEI_FEE_SOURCE, '資料時間', updatedAt) : undefined,
       updatedAt,
       sensorDetail,
       rawSourceData: item,
@@ -437,8 +445,10 @@ function adaptNewTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()
     }> = [];
 
     const firstItem = items[0] || {};
-    const payTime = firstItem.pay_time || (firstItem.day && firstItem.hour ? `${firstItem.day} ${firstItem.hour}` : '08:00-20:00');
-    const feeInfo = firstItem.fee || firstItem.paycash || firstItem.pay || '20元/小時';
+    const payTime = firstItem.pay_time || (firstItem.day && firstItem.hour ? `${firstItem.day} ${firstItem.hour}` : FEE_NOT_PROVIDED);
+    // 同一路段可能有不同費率，不可只取第一格
+    const fees = [...new Set(items.map((i) => String(i.fee || i.paycash || i.pay || '').trim()).filter(Boolean))];
+    const feeInfo = fees.length === 0 ? FEE_NOT_PROVIDED : fees.length <= 3 ? fees.join('；') : '同路段有多種費率，請依現場公告';
 
     items.forEach((item, idx) => {
       // parkingstatus：2 空位、1 有車；3、4、5 為無感測或異常，不可算成空位
@@ -492,6 +502,7 @@ function adaptNewTaipeiData(rawData: any[], fetchedAt = new Date().toISOString()
       typeLabel: spotKind.label,
       feeInfo,
       payTime,
+      feeNote: fees.length > 0 ? buildFeeNote('新北市政府交通局', '抓取時間', fetchedAt) : undefined,
       updatedAt: firstItem.update_time || fetchedAt,
       sensorDetail: {
         dataSource: 'realtime_sensor',
@@ -553,8 +564,9 @@ function adaptTaichungData(rawData: any[], fetchedAt = new Date().toISOString())
     }> = [];
 
     const firstItem = items[0] || {};
-    const payTime = firstItem.PayTime || '08:00-18:00';
-    const feeInfo = firstItem.Fee || '20元/小時';
+    // 臺中市開放資料目前沒有費率與收費時段欄位
+    const payTime = firstItem.PayTime || FEE_NOT_PROVIDED;
+    const feeInfo = firstItem.Fee || FEE_NOT_PROVIDED;
 
     items.forEach((item, idx) => {
       // status：0 空位、1 有車、2 故障；缺值或其他代碼不可算成空位
@@ -618,6 +630,7 @@ function adaptTaichungData(rawData: any[], fetchedAt = new Date().toISOString())
       typeLabel: special ? '專用車格' : '一般車格',
       feeInfo,
       payTime,
+      feeNote: firstItem.Fee ? buildFeeNote('臺中市政府交通局', '抓取時間', fetchedAt) : undefined,
       updatedAt: firstItem.UpdateTime || fetchedAt,
       sensorDetail: {
         dataSource: 'realtime_sensor',

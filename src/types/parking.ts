@@ -19,6 +19,7 @@ export interface ParkingSpot {
   typeLabel: string; // 類型顯示文字
   feeInfo: string; // 收費資訊
   payTime: string; // 收費時段
+  feeNote?: string; // 費率的資料來源與時間；官方未提供費率時為空
   updatedAt: string; // 資料最後更新時間
   distanceMeters?: number; // 距離使用者公尺數 (計算產生)
   rawSourceData?: Record<string, any>; // 預留原廠 Open API 回傳資料

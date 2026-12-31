@@ -3,6 +3,7 @@ import { Bot, Send, X, Sparkles, MessageSquare, Trash2, RefreshCw, ChevronRight,
 import { ParkingSpot, AiProvider } from '../types/parking';
 import { AI_PROVIDERS } from '../config/aiProviders.config';
 import { buildRoadContext } from '../utils/roadContext';
+import { stripFeeFootnote } from '../utils/fee';
 
 interface Message {
   id: string;
@@ -82,8 +83,12 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
       // 轉換歷史訊息格式送至 /api/analyze
       const apiMessages = newMessages.map((m) => ({
         role: m.role,
-        content: m.content,
+        content: stripFeeFootnote(m.content),
       }));
+      const road = buildRoadContext(
+        newMessages.filter((m) => m.role === 'user').map((m) => m.content),
+        spots
+      );
 
       const response = await fetch('/api/analyze', {
         method: 'POST',
@@ -99,10 +104,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
             searchQuery: searchQuery || '無',
             filteredSpotCount: filteredSpotsCount,
             filteredVacancy,
-            roadContext: buildRoadContext(
-              newMessages.filter((m) => m.role === 'user').map((m) => m.content),
-              spots
-            ),
+            roadContext: road.text,
             selectedSpotName: selectedSpot ? `${selectedSpot.roadName} (${selectedSpot.addressDesc})` : '未選取',
           },
         }),
@@ -117,7 +119,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
       const assistantMsg: Message = {
         id: (Date.now() + 1).toString(),
         role: 'assistant',
-        content: data.reply || '抱歉，暫時無法回應。',
+        content: data.reply ? data.reply + road.footnote : '抱歉，暫時無法回應。',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
 

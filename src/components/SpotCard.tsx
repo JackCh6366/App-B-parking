@@ -129,6 +129,9 @@ export const SpotCard: React.FC<SpotCardProps> = ({
           <span>{formatTime(spot.updatedAt)}</span>
         </div>
       </div>
+      {spot.feeNote && (
+        <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">費率來源：{spot.feeNote}</p>
+      )}
 
       {/* 底部對焦按鈕 */}
       <div className="mt-2 flex items-center justify-end">
