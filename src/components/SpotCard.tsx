@@ -1,5 +1,6 @@
 import React from 'react';
 import { ParkingSpot } from '../types/parking';
+import { FEE_PENDING_TEXT, SHOW_FEES } from '../config/features';
 import { formatDistance, formatTime } from '../utils/distance';
 import { getSpotDisplayInfo } from '../utils/spotDisplay';
 import { Zap, Accessibility, Baby, Truck, Car, Navigation, DollarSign, Clock } from 'lucide-react';
@@ -121,7 +122,7 @@ export const SpotCard: React.FC<SpotCardProps> = ({
       <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
         <div className="flex items-center gap-1 text-slate-700 font-medium truncate max-w-[200px]">
           <DollarSign className="w-3 h-3 text-blue-600 shrink-0" />
-          <span className="truncate">{spot.feeInfo}</span>
+          <span className="truncate">{SHOW_FEES ? spot.feeInfo : FEE_PENDING_TEXT}</span>
         </div>
 
         <div className="flex items-center gap-1 text-slate-400 shrink-0">

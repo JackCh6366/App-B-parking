@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ParkingSpot } from '../types/parking';
+import { FEE_PENDING_TEXT, SHOW_FEES } from '../config/features';
 import { formatDistance, formatTime } from '../utils/distance';
 import { getSpotDisplayInfo } from '../utils/spotDisplay';
 import {
@@ -37,7 +38,7 @@ export const SpotDetailDrawer: React.FC<SpotDetailDrawerProps> = ({
   const displayInfo = getSpotDisplayInfo(spot);
 
   const handleCopy = () => {
-    const text = `【${spot.city === 'newtaipei' ? '新北市' : spot.city === 'taipei' ? '臺北市' : '臺中市'}路邊停車格】\n車格編號：${spot.id}\n位置：${spot.district} ${spot.roadName} ${spot.addressDesc || ''}\n類型：${spot.typeLabel}\n費率：${spot.feeInfo}`;
+    const text = `【${spot.city === 'newtaipei' ? '新北市' : spot.city === 'taipei' ? '臺北市' : '臺中市'}路邊停車格】\n車格編號：${spot.id}\n位置：${spot.district} ${spot.roadName} ${spot.addressDesc || ''}\n類型：${spot.typeLabel}\n費率：${SHOW_FEES ? spot.feeInfo : FEE_PENDING_TEXT}`;
     navigator.clipboard.writeText(text);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -217,12 +218,12 @@ export const SpotDetailDrawer: React.FC<SpotDetailDrawerProps> = ({
 
             <div className="flex justify-between items-center py-1">
               <span className="text-slate-500 font-medium">費率標準：</span>
-              <span className="text-slate-900 font-bold">{spot.feeInfo}</span>
+              <span className="text-slate-900 font-bold">{SHOW_FEES ? spot.feeInfo : FEE_PENDING_TEXT}</span>
             </div>
 
             <div className="flex justify-between items-center py-1 border-t border-slate-200/80">
               <span className="text-slate-500 font-medium">收費時段：</span>
-              <span className="text-slate-700 font-semibold">{spot.payTime}</span>
+              <span className="text-slate-700 font-semibold">{SHOW_FEES ? spot.payTime : '請依現場公告'}</span>
             </div>
           </div>
 

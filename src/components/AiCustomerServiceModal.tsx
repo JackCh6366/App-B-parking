@@ -23,8 +23,8 @@ interface AiCustomerServiceModalProps {
 
 const QUICK_QUESTIONS = [
   '孕婦親子格沒識別證會被開罰嗎？',
-  '身障車格有哪些收費優惠規定？',
-  '路邊停車幾點開始收費？去哪裡繳費？',
+  '身障車格有哪些使用規定？',
+  '路邊停車費要去哪裡繳？',
   '地圖上的「停車壓力熱力圖」怎麼看？',
   '電動車充電車位燃油車可以停嗎？'
 ];
@@ -46,7 +46,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
     {
       id: 'welcome-1',
       role: 'assistant',
-      content: `您好！我是 **Jack的停車位小幫手 AI 客服** 🤖\n\n我可以為您解答全台與大台北、大台中地區的：\n• **特殊車位規定**（孕婦格、身障格、充電格、裝卸貨格）\n• **違規罰則與舉報管道**\n• **收費時段與超商/行動支付繳費方法**\n• **停車壓力熱力圖** 與尋找車位的實用技巧\n\n您可隨時切換上方 AI 引擎選單（支援 Google Gemini 與 NVIDIA Nemotron Ultra）。`,
+      content: `您好！我是 **Jack的停車位小幫手 AI 客服** 🤖\n\n我可以為您解答全台與大台北、大台中地區的：\n• **特殊車位規定**（孕婦格、身障格、充電格、裝卸貨格）\n• **違規罰則與舉報管道**\n• **超商/行動支付繳費方法**\n• **停車壓力熱力圖** 與尋找車位的實用技巧\n\n您可隨時切換上方 AI 引擎選單（支援 Google Gemini 與 NVIDIA Nemotron Ultra）。`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -341,7 +341,7 @@ export const AiCustomerServiceModal: React.FC<AiCustomerServiceModalProps> = ({
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
-                placeholder="詢問停車規範、收費、特殊車格..."
+                placeholder="詢問停車規範、空位、特殊車格..."
                 disabled={isLoading}
                 className="flex-1 bg-slate-100 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all"
               />
