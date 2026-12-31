@@ -1,12 +1,12 @@
 import { XMLParser } from 'fast-xml-parser';
 
-const CACHE_KEY = 'taipei-v2'; // 資料來源改版時需更換，避免讀到舊格式快取
+const CACHE_KEY = 'taipei-v3'; // 資料來源改版時需更換，避免讀到舊格式快取
 const CACHE_TTL_MS = 60000; // 60 秒：視為新鮮
 const STALE_SERVE_MS = 300000; // 5 分鐘內：過期但仍可先頂著用
 
 const TAIPEI_ROAD_XML_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_roadquery.xml';
-const TAIPEI_PARK_DESC_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_alldesc.json';
-// 同名的 JSON 版自 2026-10-19 起停止更新，必須使用 XML 版
+// 以下兩份資料的 JSON 版自 2026 年 10 月起停止更新，必須使用 XML 版
+const TAIPEI_PARK_DESC_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_alldesc.xml';
 const TAIPEI_PARK_AVAIL_URL = 'https://tcgbusfs.blob.core.windows.net/blobtcmsv/TCMSV_allavailable.xml';
 const PARK_AVAIL_MAX_AGE_MS = 30 * 60 * 1000; // 超過 30 分鐘未更新就不採用
 
@@ -212,18 +212,37 @@ function parseTaipeiTime(value: unknown): Date | null {
   return new Date(Date.UTC(+m[6], month, +m[2], +m[3] - 8, +m[4], +m[5]));
 }
 
+/** 解析路外停車場 XML；欄位為全大寫，轉小寫以統一欄位名 */
+function parseParkNodes(xmlText: string): { parks: any[]; updated: Date | null } {
+  const parsed = new XMLParser({
+    ignoreAttributes: true,
+    trimValues: true,
+    parseTagValue: false,
+    transformTagName: (tag) => tag.toLowerCase(),
+  }).parse(xmlText);
+  const node = findNode(parsed, 'park');
+  return {
+    parks: Array.isArray(node) ? node : node ? [node] : [],
+    updated: parseTaipeiTime(findNode(parsed, 'updatetime')),
+  };
+}
+
+/** 解析停車場基本資料 (名稱、費率、總格數) */
+function parseParkDescXml(xmlText: string): any[] {
+  try {
+    const { parks } = parseParkNodes(xmlText);
+    if (parks.length === 0) console.warn('Taipei park description XML has no park nodes');
+    return parks;
+  } catch (e) {
+    console.error('Failed to parse park description XML:', e);
+    return [];
+  }
+}
+
 /** 解析路外停車場剩餘車位 XML；資料過舊時回傳空清單，不以舊數字充當即時空位 */
 function parseParkAvailXml(xmlText: string): ParkAvailability {
   try {
-    const parsed = new XMLParser({
-      ignoreAttributes: true,
-      trimValues: true,
-      parseTagValue: false,
-      transformTagName: (tag) => tag.toLowerCase(), // XML 版欄位為全大寫，轉小寫以沿用原欄位名
-    }).parse(xmlText);
-    const node = findNode(parsed, 'park');
-    const parks = Array.isArray(node) ? node : node ? [node] : [];
-    const updated = parseTaipeiTime(findNode(parsed, 'updatetime'));
+    const { parks, updated } = parseParkNodes(xmlText);
     if (parks.length === 0) {
       console.warn('Taipei park availability XML has no park nodes');
       return { updatedAt: null, parks: [] };
@@ -239,9 +258,8 @@ function parseParkAvailXml(xmlText: string): ParkAvailability {
   }
 }
 
-// 解析路外停車場 (靜態 JSON + 動態 XML 合併)
-function mergeParks(descJson: any, avail: ParkAvailability): any[] {
-  const descList = descJson?.data?.park || [];
+// 合併停車場基本資料與剩餘車位
+function mergeParks(descList: any[], avail: ParkAvailability): any[] {
   const availList = avail.parks;
 
   const availMap = new Map<string, any>();
@@ -253,8 +271,6 @@ function mergeParks(descJson: any, avail: ParkAvailability): any[] {
     }
   }
 
-  if (!Array.isArray(descList)) return [];
-
   const combinedParks: any[] = [];
 
   for (const park of descList) {
@@ -265,10 +281,11 @@ function mergeParks(descJson: any, avail: ParkAvailability): any[] {
     let lat: number | null = null;
     let lng: number | null = null;
 
-    const entranceInfo = park?.EntranceCoord?.EntrancecoordInfo;
-    if (Array.isArray(entranceInfo) && entranceInfo.length > 0) {
-      const x = parseFloat(entranceInfo[0]?.Xcod);
-      const y = parseFloat(entranceInfo[0]?.Ycod);
+    // 只有一個入口時 XML 會解析成物件，多個時為陣列
+    const entrance = [park.entrancecoord?.entrancecoordinfo].flat()[0];
+    if (entrance) {
+      const x = parseFloat(entrance.xcod);
+      const y = parseFloat(entrance.ycod);
       if (!isNaN(x) && !isNaN(y) && x > 0 && y > 0) {
         lat = x;
         lng = y;
@@ -291,8 +308,8 @@ function mergeParks(descJson: any, avail: ParkAvailability): any[] {
       address: String(park.address || ''),
       lat,
       lng,
-      payex: String(park.payex || park.FareInfo?.WorkingDay || '依現場告示'),
-      serviceTime: String(park.serviceTime || '24小時'),
+      payex: String(park.payex || '依現場告示'),
+      serviceTime: String(park.servicetime || '24小時'),
       totalcar: parseInt(park.totalcar, 10) || 0,
       totalmotor: parseInt(park.totalmotor, 10) || 0,
       availablecar: availItem ? (parseInt(availItem.availablecar, 10) ?? -99) : -99,
@@ -330,14 +347,14 @@ async function fetchFreshData(): Promise<any[]> {
 
     let parkData: any[] = [];
     if (parkDescRes.ok) {
-      const descJson = await parkDescRes.json();
+      const descList = parseParkDescXml(await parkDescRes.text());
       if (!parkAvailRes.ok) console.warn(`Taipei Park Avail XML fetch warning status: ${parkAvailRes.status}`);
       const avail = parkAvailRes.ok
         ? parseParkAvailXml(await parkAvailRes.text())
         : { updatedAt: null, parks: [] };
-      parkData = mergeParks(descJson, avail);
+      parkData = mergeParks(descList, avail);
     } else {
-      console.warn(`Taipei Park Desc JSON fetch warning status: ${parkDescRes.status}`);
+      console.warn(`Taipei Park Desc XML fetch warning status: ${parkDescRes.status}`);
     }
 
     return [...roadData, ...parkData];
