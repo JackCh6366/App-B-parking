@@ -6,7 +6,8 @@ const STALE_SERVE_MS = 300000; // 5 分鐘內：過期但仍可先頂著用
 
 const TAICHUNG_API_URL = 'https://newdatacenter.taichung.gov.tw/api/v1/no-auth/resource.download?rid=1744bc00-cd16-48f3-9632-309f364662bb';
 
-// --- 自洽式持久化快取 (Upstash Redis + 記憶體備援) ---
+// --- 記憶體快取；跨使用者的共用快取由 Vercel CDN (Cache-Control) 負責 ---
+// 停車資料每份數 MB，不可寫入 Redis：會超過單次 10MB 上限，並耗用投票網站共用的額度
 interface CacheEnvelope<T> {
   timestamp: number;
   data: T;
@@ -14,71 +15,12 @@ interface CacheEnvelope<T> {
 }
 
 const memoryCacheMap = new Map<string, CacheEnvelope<any>>();
-let redisClient: any = null;
-let redisInitFailed = false;
-
-async function getRedisClient(): Promise<any> {
-  if (redisClient) return redisClient;
-  if (redisInitFailed) return null;
-
-  try {
-    const url =
-      process.env.KV_REST_API_URL ||
-      process.env.UPSTASH_REDIS_REST_URL ||
-      process.env.REDIS_REST_API_URL;
-    const token =
-      process.env.KV_REST_API_TOKEN ||
-      process.env.UPSTASH_REDIS_REST_TOKEN ||
-      process.env.REDIS_REST_API_TOKEN;
-
-    if (!url || !token) {
-      redisInitFailed = true;
-      return null;
-    }
-
-    const upstashModule: any = await import('@upstash/redis');
-    const RedisClass = upstashModule.Redis || upstashModule.default?.Redis || upstashModule.default;
-    redisClient = new RedisClass({ url, token });
-    return redisClient;
-  } catch (err) {
-    redisInitFailed = true;
-    return null;
-  }
-}
-
 async function getCachedData<T>(key: string): Promise<CacheEnvelope<T> | null> {
-  const client = await getRedisClient();
-  if (!client) {
-    return memoryCacheMap.get(key) || null;
-  }
-
-  try {
-    const raw = (await client.get(`parking:${key}`)) as CacheEnvelope<T> | null;
-    if (!raw) return memoryCacheMap.get(key) || null;
-    return raw;
-  } catch (err) {
-    return memoryCacheMap.get(key) || null;
-  }
+  return memoryCacheMap.get(key) || null;
 }
 
-async function setCachedData<T>(
-  key: string,
-  data: T,
-  isComplete: boolean = true,
-  expireSeconds: number = 1800
-): Promise<boolean> {
-  const envelope: CacheEnvelope<T> = { timestamp: Date.now(), data, isComplete };
-  memoryCacheMap.set(key, envelope);
-
-  const client = await getRedisClient();
-  if (!client) return true;
-
-  try {
-    await client.set(`parking:${key}`, envelope, { ex: expireSeconds });
-    return true;
-  } catch (err) {
-    return true;
-  }
+async function setCachedData<T>(key: string, data: T, isComplete: boolean = true): Promise<void> {
+  memoryCacheMap.set(key, { timestamp: Date.now(), data, isComplete });
 }
 
 function isFresh(envelope: CacheEnvelope<unknown> | null, ttlMs: number): boolean {
@@ -123,6 +65,11 @@ async function fetchFreshData(): Promise<any[]> {
   }
 }
 
+/** 正常資料由 CDN 共用 60 秒；備援的舊資料只共用 15 秒，讓下一次請求盡快重抓 */
+function setCdnCache(res: any, isFallback = false) {
+  res.setHeader('Cache-Control', `public, max-age=0, s-maxage=${isFallback ? 15 : 60}, stale-while-revalidate=300`);
+}
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'GET') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -133,6 +80,7 @@ export default async function handler(req: any, res: any) {
   // 1. 快取新鮮（60秒內）：直接回傳
   if (isFresh(cached, CACHE_TTL_MS)) {
     res.setHeader('X-Cache', 'HIT');
+    setCdnCache(res);
     res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
     return res.status(200).json(cached!.data);
   }
@@ -143,10 +91,12 @@ export default async function handler(req: any, res: any) {
     if (freshData.length > 0) {
       await setCachedData(CACHE_KEY, freshData);
       res.setHeader('X-Cache', 'REFRESHED');
+      setCdnCache(res);
       res.setHeader('X-Fetched-At', new Date().toISOString());
       return res.status(200).json(freshData);
     }
     res.setHeader('X-Cache', 'STALE-FALLBACK');
+    setCdnCache(res, true);
     res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
     return res.status(200).json(cached!.data);
   }
@@ -157,14 +107,17 @@ export default async function handler(req: any, res: any) {
   if (freshData.length === 0) {
     if (cached) {
       res.setHeader('X-Cache', 'STALE-ERROR');
+      setCdnCache(res, true);
       res.setHeader('X-Fetched-At', new Date(cached!.timestamp).toISOString());
       return res.status(200).json(cached.data);
     }
+    res.setHeader('Cache-Control', 'no-store');
     return res.status(502).json({ error: '無法取得即時車位資料，請 5 分鐘後再試' });
   }
 
   await setCachedData(CACHE_KEY, freshData);
   res.setHeader('X-Cache', 'MISS');
+  setCdnCache(res);
   res.setHeader('X-Fetched-At', new Date().toISOString());
   return res.status(200).json(freshData);
 }

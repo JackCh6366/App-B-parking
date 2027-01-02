@@ -14,7 +14,8 @@ const RETRY_DEADLINE_MS = 32000;
 const COOLDOWN_MS = 60000; // 官方拒絕連線後，先停止請求一段時間
 const SETTLE_CHECK_MS = 2500;
 
-// --- 自洽式持久化快取 (Upstash Redis + 記憶體備援) ---
+// --- 記憶體快取；跨使用者的共用快取由 Vercel CDN (Cache-Control) 負責 ---
+// 停車資料每份數 MB，不可寫入 Redis：會超過單次 10MB 上限，並耗用投票網站共用的額度
 interface CacheEnvelope<T> {
   timestamp: number;
   data: T;
@@ -22,71 +23,12 @@ interface CacheEnvelope<T> {
 }
 
 const memoryCacheMap = new Map<string, CacheEnvelope<any>>();
-let redisClient: any = null;
-let redisInitFailed = false;
-
-async function getRedisClient(): Promise<any> {
-  if (redisClient) return redisClient;
-  if (redisInitFailed) return null;
-
-  try {
-    const url =
-      process.env.KV_REST_API_URL ||
-      process.env.UPSTASH_REDIS_REST_URL ||
-      process.env.REDIS_REST_API_URL;
-    const token =
-      process.env.KV_REST_API_TOKEN ||
-      process.env.UPSTASH_REDIS_REST_TOKEN ||
-      process.env.REDIS_REST_API_TOKEN;
-
-    if (!url || !token) {
-      redisInitFailed = true;
-      return null;
-    }
-
-    const upstashModule: any = await import('@upstash/redis');
-    const RedisClass = upstashModule.Redis || upstashModule.default?.Redis || upstashModule.default;
-    redisClient = new RedisClass({ url, token });
-    return redisClient;
-  } catch (err) {
-    redisInitFailed = true;
-    return null;
-  }
-}
-
 async function getCachedData<T>(key: string): Promise<CacheEnvelope<T> | null> {
-  const client = await getRedisClient();
-  if (!client) {
-    return memoryCacheMap.get(key) || null;
-  }
-
-  try {
-    const raw = (await client.get(`parking:${key}`)) as CacheEnvelope<T> | null;
-    if (!raw) return memoryCacheMap.get(key) || null;
-    return raw;
-  } catch (err) {
-    return memoryCacheMap.get(key) || null;
-  }
+  return memoryCacheMap.get(key) || null;
 }
 
-async function setCachedData<T>(
-  key: string,
-  data: T,
-  isComplete: boolean = true,
-  expireSeconds: number = 1800
-): Promise<boolean> {
-  const envelope: CacheEnvelope<T> = { timestamp: Date.now(), data, isComplete };
-  memoryCacheMap.set(key, envelope);
-
-  const client = await getRedisClient();
-  if (!client) return true;
-
-  try {
-    await client.set(`parking:${key}`, envelope, { ex: expireSeconds });
-    return true;
-  } catch (err) {
-    return true;
-  }
+async function setCachedData<T>(key: string, data: T, isComplete: boolean = true): Promise<void> {
+  memoryCacheMap.set(key, { timestamp: Date.now(), data, isComplete });
 }
 
 function isFresh(envelope: CacheEnvelope<unknown> | null, ttlMs: number): boolean {
